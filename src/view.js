@@ -13,12 +13,13 @@ const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(pos
 const LOW_FS = 'varying vec2 vUv; uniform sampler2D tAcc; uniform vec2 uPx; void main(){ float s=0.0; for(int i=0;i<4;i++) for(int j=0;j<4;j++) s+=texture2D(tAcc, vUv+uPx*(vec2(float(i),float(j))-1.5)*2.0).r; gl_FragColor=vec4(vec3(s/16.0),1.0); }';
 const EXP_FS = 'uniform sampler2D tLow; uniform float uBase; void main(){ float s=0.0,w=0.0; for(int i=0;i<9;i++) for(int j=0;j<9;j++){ vec2 p=vec2(float(i),float(j))/8.0; float k=1.0-0.75*length(p-0.5); s+=k*exp(-(uBase+texture2D(tLow, mix(vec2(0.08),vec2(0.92),p)).r)); w+=k; } gl_FragColor=vec4(vec3(s/w),1.0); }';
 const POST_FS = `
-precision highp float; varying vec2 vUv; uniform sampler2D tAcc; uniform sampler2D tLow; uniform sampler2D tExp; uniform vec2 uPx; uniform vec2 uLow; uniform float uBase; uniform float uT; uniform float uAspect; uniform float uNoise; uniform float uCorner;
+precision highp float; varying vec2 vUv; uniform sampler2D tAcc; uniform sampler2D tLow; uniform sampler2D tExp; uniform vec2 uPx; uniform vec2 uLow; uniform float uBase; uniform float uT; uniform float uAspect; uniform float uNoise; uniform float uCorner; uniform vec4 uBox; uniform vec2 uCut;
 float h(vec2 p){ vec3 q=fract(vec3(p.xyx)*0.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 float A(vec2 u){ return texture2D(tAcc,u).r; }
 float L(vec2 u){ return (texture2D(tLow,u+uLow*vec2(0.5,0.5)).r+texture2D(tLow,u+uLow*vec2(-0.5,0.5)).r+texture2D(tLow,u+uLow*vec2(0.5,-0.5)).r+texture2D(tLow,u-uLow*vec2(0.5,0.5)).r)*0.25; }
 float gn(vec2 p,float s){ return h(p+s*17.31)+h(p*1.7+s*5.17+3.1)-1.0; }
 void main(){
+  if(uCut.x!=0.0){ vec2 q=abs(gl_FragCoord.xy-uBox.xy)-uBox.zw+uCut.y; if((length(max(q,0.0))+min(max(q.x,q.y),0.0)-uCut.y)*uCut.x<0.0) discard; }  // round corners for the small picture: +1 leaves a hole for it, -1 cuts itself out
   vec2 u=vUv; float a=A(u)*0.36+(A(u+vec2(uPx.x,0.))+A(u-vec2(uPx.x,0.))+A(u+vec2(0.,uPx.y))+A(u-vec2(0.,uPx.y)))*0.12+(A(u+uPx)+A(u-uPx)+A(u+vec2(uPx.x,-uPx.y))+A(u+vec2(-uPx.x,uPx.y)))*0.04;
   float low=L(u), T=exp(-(uBase+a)), Tl=exp(-(uBase+low)), I=T*0.9+Tl*0.1, g=texture2D(tExp,vec2(0.5)).r;
   float x=I/max(g,1e-3); x+=0.30*(I-Tl)/max(g,1e-3);                              // edge enhancement of the image chain
@@ -50,7 +51,7 @@ export class Views {
     const quad = (fs, uniforms) => { const s = new THREE.Scene(), m = new THREE.ShaderMaterial({ uniforms, vertexShader: QUAD_VS, fragmentShader: fs, depthTest: false, depthWrite: false, toneMapped: false }); const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m); q.frustumCulled = false; s.add(q); return { s, m, u: uniforms }; };
     this.qcam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); const base = 1.25;
     this.pLow = quad(LOW_FS, { tAcc: { value: this.rt.texture }, uPx: { value: new THREE.Vector2() } }); this.pExp = quad(EXP_FS, { tLow: { value: this.rtLow.texture }, uBase: { value: base } });
-    this.pOut = quad(POST_FS, { tAcc: { value: this.rt.texture }, tLow: { value: this.rtLow.texture }, tExp: { value: this.rtExp.texture }, uPx: { value: new THREE.Vector2() }, uLow: { value: new THREE.Vector2() }, uBase: { value: base }, uT: { value: 0 }, uAspect: { value: 1 }, uNoise: { value: 1 }, uCorner: { value: 0.045 } });
+    this.pOut = quad(POST_FS, { tAcc: { value: this.rt.texture }, tLow: { value: this.rtLow.texture }, tExp: { value: this.rtExp.texture }, uPx: { value: new THREE.Vector2() }, uLow: { value: new THREE.Vector2() }, uBase: { value: base }, uT: { value: 0 }, uAspect: { value: 1 }, uNoise: { value: 1 }, uCorner: { value: 0.045 }, uBox: { value: new THREE.Vector4() }, uCut: { value: new THREE.Vector2() } });
     this.pBg = quad(BG_FS, {}); this.pCopy = quad(MED_FS, { tV: { value: this.rtV.texture }, uPx: { value: new THREE.Vector2() } });
     this.center = new THREE.Vector3(); this.centerT = new THREE.Vector3(); this.up = new THREE.Vector3(0, 1, 0); this.upT = new THREE.Vector3(0, 1, 0); this.fov = 90; this.fovT = 90; this.orbit = new THREE.Vector3(0, 0, 1);
     this.ctx = dom.ov.getContext('2d'); this.rects = { flu: { x: 0, y: 0, w: 10, h: 10 }, td: { x: 0, y: 0, w: 10, h: 10 } }; this.labelRects = []; this.safe = { top: 54, bottom: 12 };
@@ -60,10 +61,14 @@ export class Views {
   size() {
     const el = this.dom.stage, W = Math.max(40, el.clientWidth), H = Math.max(40, el.clientHeight), q = this.quality;
     if (this._W !== W || this._H !== H || this._q !== q) { this._W = W; this._H = H; this._q = q; this.r.setPixelRatio(q); this.r.setSize(W, H, false); const ov = this.dom.ov, pr = Math.min(window.devicePixelRatio || 1, 2); ov.width = Math.round(W * pr); ov.height = Math.round(H * pr); this.pr = pr; this._lay = ''; }
-    const key = [W, H, this.layout, this.main, this.showInset].join(); if (key === this._lay) return; this._lay = key;
-    const small = Math.min(W, H) < 480, other = this.main === 'flu' ? 'td' : 'flu', R = this.rects, full = { x: 0, y: 0, w: W, h: H };
+    const small = Math.min(W, H) < 480, iw = Math.round(small ? clamp(W * 0.32, 104, 150) : clamp(W * 0.27, 170, 300)), ih = Math.round(iw * (small ? 0.86 : 0.8)), m = small ? 8 : 14;
+    // At the root the annulus, its measurements and the coronaries are low in the picture, on the way there the vessel ahead is high. So on small and upright screens, and wherever it would
+    // hide the depth on the left cusp side, the small picture sits at the top once the valve is at the root
+    const hides = W / 2 + H * 0.15 + 93 > W - iw - m && H * 0.7 + 14 > H - ih - m, high = !!this.rootMode && (small || hides || innerHeight > innerWidth);
+    const key = [W, H, this.layout, this.main, this.showInset, high].join(); if (key === this._lay) return; this._lay = key; this.small = small;
+    const other = this.main === 'flu' ? 'td' : 'flu', R = this.rects, full = { x: 0, y: 0, w: W, h: H };
     if (this.layout === 'split' && W > 700) { const a = Math.floor(W / 2) - 2; R.flu = { x: 0, y: 0, w: a, h: H }; R.td = { x: a + 4, y: 0, w: W - a - 4, h: H }; this.inset = null; }
-    else { const iw = Math.round(small ? clamp(W * 0.32, 104, 150) : clamp(W * 0.27, 170, 300)), ih = Math.round(iw * (small ? 0.86 : 0.8)), m = small ? 8 : 14; R[this.main] = full; R[other] = { x: W - iw - m, y: H - ih - m, w: iw, h: ih }; this.inset = this.showInset ? R[other] : null; }
+    else { R[this.main] = full; R[other] = { x: W - iw - m, y: high ? m : H - ih - m, w: iw, h: ih }; this.inset = this.showInset ? R[other] : null; }
     if (this.onLayout) this.onLayout();
   }
   setMain(m) { this.main = m; this.layout = 'pip'; this.size(); }
@@ -86,7 +91,7 @@ export class Views {
   // ---------------------------------------------------------------- where the table is
   updateTarget(snap = false) {
     const S = this.sim, lm = S.lm, path = S.path, F = this.F, d = S.dev, ph = S.phase, nearRoot = d.s > lm.ann - 85; let c, fov, root;
-    if (ph >= 4 && ph <= 7 || (ph === 8 && nearRoot) || (ph === 9 && !S.flags.wireRemoved) || S.finished) { const tabs = ph === 8 && !S.chk.tabs && !S.flags.tabsUnchecked; c = F.n.clone().multiplyScalar(tabs ? 34 : ph >= 5 ? 13 : 7); fov = tabs ? 27 : ph >= 5 && ph <= 7 ? 38 : 42; root = true; }
+    if (ph >= 4 && ph <= 7 || (ph === 8 && nearRoot) || (ph === 9 && !S.flags.wireRemoved) || S.finished) { const tabs = ph === 8 && !S.chk.tabs && !S.flags.tabsUnchecked; c = F.n.clone().multiplyScalar(tabs ? (this.small ? 43 : 34) : ph >= 5 ? 13 : 7); fov = tabs ? (this.small ? 31 : 27) : ph >= 5 && ph <= 7 ? 38 : 42; root = true; }
     else if (ph === 9) { c = path.pos(lm.plaque); fov = 80; root = false; }
     else { c = path.pos(clamp(d.s - 14, 0, path.length)); fov = d.s < lm.bif + 60 ? 66 : d.s < lm.descTop ? 84 : 86; root = false; if (ph === 1 && d.s < lm.cfa + 50) fov = 62; if (ph === 2) { const n = smooth(60, 14, Math.abs(d.s - lm.check)); fov = lerp(60, 30, n); c = path.pos(clamp(d.s - lerp(24, 25, n), 0, path.length)); } if (ph === 3) { const k = smooth(lm.check, lm.archStart + 60, d.s); c.lerp(new THREE.Vector3(-14, 86, -24), 0.8 * k); fov = lerp(74, 94, k); } }
     this.centerT.copy(c); this.fovT = fov / this.zoom; this.upT.copy(root ? F.n : _Y); this.rootMode = root; if (snap) { this.center.copy(c); this.fov = this.fovT; this.up.copy(this.upT); }
@@ -116,12 +121,15 @@ export class Views {
     r.setScissorTest(false); r.setClearColor(0x000000, 1); r.setRenderTarget(this.rtV); r.clear(); this.W.reg.setMode('vol'); r.render(this.W.scene, this.camF);        // thickness of everything soft or bony
     this.pCopy.u.uPx.value.set(1 / w, 1 / h); r.setRenderTarget(this.rt); r.clear(); r.render(this.pCopy.s, this.qcam); this.W.reg.setMode('thin'); r.render(this.W.scene, this.camF);                          // plus wires, frame, markers and calcium, antialiased
     this.pLow.u.uPx.value.set(1 / w, 1 / h); r.setRenderTarget(this.rtLow); r.render(this.pLow.s, this.qcam); r.setRenderTarget(this.rtExp); r.render(this.pExp.s, this.qcam); r.setRenderTarget(null);
-    const u = this.pOut.u; u.uPx.value.set(1 / w, 1 / h); u.uLow.value.set(1 / lw, 1 / lh); u.uT.value = t; u.uAspect.value = rect.w / rect.h; u.uNoise.value = inset ? 0.6 : 1; u.uCorner.value = inset ? 0.06 : 0.03; this.vp(rect); r.render(this.pOut.s, this.qcam);
+    const u = this.pOut.u; u.uPx.value.set(1 / w, 1 / h); u.uLow.value.set(1 / lw, 1 / lh); u.uT.value = t; u.uAspect.value = rect.w / rect.h; u.uNoise.value = inset ? 0.6 : 1; u.uCorner.value = inset ? 0.06 : 0.03;
+    const i = this.layout !== 'split' && this.inset, k = this.quality; u.uCut.value.set(i ? (inset ? -1 : 1) : 0, 12 * k); if (i) u.uBox.value.set((i.x + i.w / 2) * k, (this._H - i.y - i.h / 2) * k, i.w / 2 * k - (inset ? 0 : 0.75), i.h / 2 * k - (inset ? 0 : 0.75)); this.vp(rect); r.render(this.pOut.s, this.qcam);
   }
   draw3D(rect) { const r = this.r; this.W.reg.setMode('anat'); this.W.scene.environment = this.env; this.vp(rect); r.clearDepth(); r.render(this.pBg.s, this.qcam); r.clearDepth(); r.render(this.W.scene, this.cam3); }
   render(dt, t) {
-    this.frameUpdate(dt); const r = this.r; r.setRenderTarget(null); r.setScissorTest(false); if (this.layout === 'split') { r.setClearColor(0x05080e, 1); r.clear(); } const order = this.layout === 'split' ? ['flu', 'td'] : [this.main, this.main === 'flu' ? 'td' : 'flu'];
-    for (const v of order) { const ins = this.layout !== 'split' && v !== this.main; if (ins && !this.showInset) continue; const rc = this.rects[v]; if (v === 'flu') this.drawFluoro(rc, t, ins); else this.draw3D(rc); } r.setScissorTest(false);
+    this.frameUpdate(dt); const r = this.r; r.setRenderTarget(null); r.setScissorTest(false); if (this.layout === 'split') { r.setClearColor(0x05080e, 1); r.clear(); } 
+    for (const v of ['td', 'flu']) { // 3D first: the X-ray film is then laid round the small picture, or is the small picture
+      const ins = this.layout !== 'split' && v !== this.main; if (ins && !this.showInset) continue; const rc = this.rects[v]; if (v === 'flu') this.drawFluoro(rc, t, ins); else this.draw3D(rc);
+    } r.setScissorTest(false);
     this.drawOverlay(t);
   }
   proj(p, view = 'flu', out = new THREE.Vector3()) { const R = this.rects[view]; out.copy(p).project(view === 'flu' ? this.camF : this.cam3); return out.set(R.x + (out.x * 0.5 + 0.5) * R.w, R.y + (-out.y * 0.5 + 0.5) * R.h, out.z); }
@@ -132,10 +140,10 @@ export class Views {
     const root = this.rootMode && S.phase >= 4;
     if (mainF) clip(this.rects.flu, () => {
       if (this.inset) { x.beginPath(); x.rect(0, 0, this._W, this._H); const i = this.inset; x.rect(i.x - 4, i.y - 4, i.w + 8, i.h + 8); x.clip('evenodd'); }
-      if (root && O.measures) this.drawDepth(x, vi, rd); if (root && O.guides && S.phase <= 8) this.drawAnnulus(x, vi, rd, line); if (S.phase === 2 && O.guides) this.drawLevel(x, line);
-      this.reserved = this.labelRects.length; if (O.labels) this.callouts(x, 'flu', this.labelsF(vi, rd)); this.reserved = 0; this.drawScale(x);
+      if (root && O.measures) this.drawDepth(x, vi, rd); if (root && O.guides && S.phase <= 8) this.drawAnnulus(x, vi, rd, line); if (S.phase === 2 && O.guides) this.drawLevel(x, line, 'flu');
+      this.reserved = this.labelRects.length; if (O.labels) this.callouts(x, 'flu', this.labelsF(vi, rd)); this.reserved = 0; if (this._W >= 520 || root) this.drawScale(x);
     });
-    if (main3) clip(this.rects.td, () => { if (O.labels) this.callouts(x, 'td', this.labels3(rd)); });
+    if (main3) clip(this.rects.td, () => { if (S.phase === 2 && O.guides) this.drawLevel(x, line, 'td'); this.reserved = this.labelRects.length; if (O.labels) this.callouts(x, 'td', this.labels3(rd)); this.reserved = 0; });
     if (S.fx) { const p = this.proj(S.path.pos(clamp(S.fx.s, 0, S.path.length)), mainF ? 'flu' : 'td'), k = 0.5 + 0.5 * Math.sin(t * 8); x.strokeStyle = `rgba(255,${130 + 70 * k | 0},70,0.95)`; x.lineWidth = 3; x.beginPath(); x.arc(p.x, p.y, 26 + 9 * k, 0, 7); x.stroke(); }
   }
   // annulus ring, cusp nadirs and the 3 mm target line
@@ -144,7 +152,15 @@ export class Views {
     const col = { NCC: '#ffb84d', RCC: '#5bd67c', LCC: '#c19bff' }; for (const k in col) { const p = this.proj(F.pt(F.cuspAz[k], R_ANN, 0).add(rd)); x.fillStyle = col[k]; x.beginPath(); x.arc(p.x, p.y, 4, 0, 7); x.fill(); }
     if (S.phase >= 5 && S.phase <= 7 && vi.edgeLoose) { const a = this.proj(F.pt(180, 20, -3).add(rd)), b = this.proj(F.pt(0, 20, -3).add(rd)), c = this.proj(F.pt(60, 20, -3).add(rd)), e = this.proj(F.pt(240, 20, -3).add(rd)); const far = Math.abs(a.x - b.x) > Math.abs(c.x - e.x) ? [a, b] : [c, e]; x.strokeStyle = 'rgba(92,226,150,0.9)'; x.setLineDash([6, 5]); x.lineWidth = 1.4; line(far[0], far[1]); x.setLineDash([]); if (this.overlay.labels && this._W > 520) { const l = far[0].x < far[1].x ? far[0] : far[1]; let y = l.y; for (const b of this.labelRects) if (b.y < y + 12 && b.y + b.h > y - 12 && b.x < l.x) y = b.y + b.h + 12; this.tag(x, '3 mm target', l.x - 4, y, '#8ff0b6', 'right'); } }
   }
-  drawLevel(x, line) { const S = this.sim, p = this.proj(S.path.pos(S.lm.level)), R = this.rects.flu; x.strokeStyle = 'rgba(255,225,77,0.85)'; x.setLineDash([7, 6]); x.lineWidth = 1.4; line({ x: R.x + 12, y: p.y }, { x: R.x + R.w - 12, y: p.y }); x.setLineDash([]); if (p.y > R.y + 60 && p.y < R.y + R.h - 20) this.tag(x, 'level of the annulus', R.x + 14, p.y - 12, '#ffe98a', 'left'); }
+  // the level of the annulus in the descending aorta. While it is still outside the picture an arrow says which way it is and how far
+  drawLevel(x, line, view) {
+    const S = this.sim, p = this.proj(S.path.pos(S.lm.level), view), R = this.rects[view], up = p.y < R.y + 6; x.setLineDash([]);
+    if (up || p.y > R.y + R.h - 6) {
+      const d = Math.abs(S.lm.check - S.dev.s), s = `yellow line: ${d > 25 ? Math.round(d / 10) * 10 : Math.round(d)} mm ${up ? 'up' : 'down'}`; x.font = '600 ' + FONT(12); const w = x.measureText(s).width + 12, cx = R.x + Math.max(R.w / 2, 126 + w / 2), y = up ? R.y + (this._W < 520 ? 34 : 92) : R.y + R.h - 34, a = up ? -1 : 1; this.tag(x, s, cx - w / 2, y, '#ffe98a');
+      x.fillStyle = '#ffe14d'; x.beginPath(); x.moveTo(cx, y + a * 25); x.lineTo(cx - 9, y + a * 14); x.lineTo(cx + 9, y + a * 14); x.fill(); return;
+    }
+    x.strokeStyle = 'rgba(255,225,77,0.85)'; x.setLineDash([7, 6]); x.lineWidth = 1.4; line({ x: R.x + 12, y: p.y }, { x: R.x + R.w - 12, y: p.y }); x.setLineDash([]); if (p.y > R.y + 60 && p.y < R.y + R.h - 20) this.tag(x, 'level of the annulus', R.x + 14, p.y - 12, '#ffe98a', 'left');
+  }
   // calipers on the image: how deep the inflow edge sits below the annulus on the side this view shows
   drawDepth(x, vi, rd) {
     const S = this.sim, d = S.dev, F = this.F; if (S.phase < 5 || S.phase > 8 || d.f < 0.06 || !vi.edgeLoose || (S.phase === 8 && !d.released)) return; const sides = vi.threeCusp ? [['LCC', d.h - d.tilt]] : vi.cuspOverlap ? [['NCC', d.h]] : []; if (S.phase === 8 && !this.rootMode) return;
@@ -160,6 +176,7 @@ export class Views {
     if (S.phase <= 3) { L.push(['Nosecone', this.dev.tipPos, 2]); if (S.phase === 1) L.push(['Calcified bend', S.path.pos(S.lm.plaque), 3]); if (S.phase === 2) L.push(['Vision markers', mid(this.dev.vision), 3]); if (S.phase >= 2 && !small) L.push(['Pigtail', P.pigtail.pos(P.pigtail.nearest(this.center)), 0]); if (S.wire.s > d.s + 10 && S.phase === 1 && !small) L.push(['Stiff wire', S.path.pos(d.s + 34), 0]); }
     else if (this.rootMode) { if (S.phase === 4) { L.push(['Inner shaft marker', pos(this.dev.innerMarker), 3]); if (!small) L.push(['Nosecone', this.dev.tipPos, 0]); } if (S.phase >= 5 && S.phase <= 8) if (!small || S.phase === 8) L.push(['Vision markers', mid(this.dev.vision), 1]); if (!small || S.phase === 4) L.push(['Pigtail in the NCC', p(P.pigtailTip), 1]); if (S.phase === 8 && !S.chk.tabs && d.released) DEV.tabAz.forEach((a, i) => { L.push([`Tab ${i + 1}`, this.dev.vp(49.6, this.dev.rollNow + a, new THREE.Vector3()), 5]); });
       if (vi.edgeLoose) { L.push(['NCC', p(F.pt(180, R_ANN, 0)), 2]); if (!vi.cuspOverlap) { L.push(['LCC', p(F.pt(60, R_ANN, 0)), 2]); L.push(['RCC', p(F.pt(-60, R_ANN, 0)), 2]); } else L.push(['RCC + LCC', p(F.pt(0, R_ANN, 0)), 2]); } if (S.contrast.cor) { L.push(['RCA', p(P.coronaries.rca.pos(14)), 2]); L.push(['LCA', p(P.coronaries.lad.pos(12)), 2]); } if (!small && S.phase <= 5) L.push(['Pacing lead', P.lead.pos(P.lead.length - 26), 0]); }
+    else if (S.phase === 8) L.push(['Nosecone', this.dev.tipPos, 3], ['Capsule', this.dev.cl.at(this.dev.capEdgeNow + 2), 3]); // on the way out: the two that have to meet
     return L;
   }
   labels3(rd) {
@@ -172,11 +189,11 @@ export class Views {
   }
   // labels in the margins with a thin line to the part, spaced so they never overlap
   callouts(x, view, list) {
-    const R = this.rects[view], cx = R.x + R.w / 2, top = R.y + (R.y < 10 ? this.safe.top : 8), ins = this.layout === 'split' ? null : this.inset, size = this._W < 520 ? 11 : 12.5, h = size + 8, col = { left: [], right: [] };
-    for (const [s, p3, pri] of list) { if (!p3) continue; const q = this.proj(p3, view, new THREE.Vector3()); if (q.x < R.x + 4 || q.x > R.x + R.w - 4 || q.y < R.y + 6 || q.y > R.y + R.h - 6 || q.z > 1) continue; if (ins && q.x > ins.x && q.y > ins.y) continue; col[q.x < cx ? 'left' : 'right'].push({ s, q, pri }); }
+    const R = this.rects[view], cx = R.x + R.w / 2, top0 = R.y + (R.y < 10 ? this.safe.top + (this.small && this.free ? 32 : 0) : 8), ins = this.layout === 'split' ? null : this.inset, high = ins && ins.y < R.h / 2, size = this._W < 520 ? 11 : 12.5, h = size + 8, col = { left: [], right: [] };
+    for (const [s, p3, pri] of list) { if (!p3) continue; const q = this.proj(p3, view, new THREE.Vector3()); if (q.x < R.x + 4 || q.x > R.x + R.w - 4 || q.y < R.y + 6 || q.y > R.y + R.h - 6 || q.z > 1) continue; if (ins && q.x > ins.x - 3 && q.y > ins.y - 3 && q.y < ins.y + ins.h + 3) continue; col[q.x < cx ? 'left' : 'right'].push({ s, q, pri }); }
     x.font = '600 ' + FONT(size);
     for (const side of ['left', 'right']) {
-      const bottom = side === 'right' && ins ? ins.y - 10 : R.y + R.h - 92, room = Math.max(1, Math.floor((bottom - top) / (h + 5))); let A = col[side].sort((a, b) => b.pri - a.pri).slice(0, Math.min(room, this._W < 520 ? 3 : 7)).sort((a, b) => a.q.y - b.q.y); let y = top + h / 2;
+      const top = side === 'right' && high ? ins.y + ins.h + 8 : top0, bottom = side === 'right' && ins ? (high ? R.y + R.h - 12 : ins.y - 10) : R.y + R.h - 92, room = Math.max(1, Math.floor((bottom - top) / (h + 5))); let A = col[side].sort((a, b) => b.pri - a.pri).slice(0, Math.min(room, this._W < 520 ? 3 : 7)).sort((a, b) => a.q.y - b.q.y); let y = top + h / 2;
       for (const l of A) { l.y = Math.max(y, Math.min(l.q.y, bottom - h / 2)); y = l.y + h + 5; } let lim = bottom - h / 2; for (let i = A.length - 1; i >= 0; i--) { if (A[i].y > lim) A[i].y = lim; lim = A[i].y - h - 5; }
       const busy = this.labelRects.slice(0, this.reserved || 0); for (let i = A.length - 1; i >= 0; i--) { const l = A[i], w = x.measureText(l.s).width + 14, X = side === 'left' ? R.x + 10 : R.x + R.w - 10 - w; if (i < A.length - 1) l.y = Math.min(l.y, A[i + 1].y - h - 4); for (let k = 0; k < 3; k++) for (const b of busy) if (X < b.x + b.w + 3 && X + w > b.x - 3 && l.y - h / 2 < b.y + b.h + 2 && l.y + h / 2 > b.y - 2) l.y = b.y - h / 2 - 4; }
       for (const l of A) { const w = x.measureText(l.s).width + 14, X = side === 'left' ? R.x + 10 : R.x + R.w - 10 - w, ax = side === 'left' ? X + w : X; x.strokeStyle = 'rgba(214,226,243,0.5)'; x.lineWidth = 1; x.beginPath(); x.moveTo(ax, l.y); const kx = lerp(ax, l.q.x, 0.35); x.lineTo(kx, l.y); x.lineTo(l.q.x, l.q.y); x.stroke(); x.fillStyle = '#eaf2ff'; x.beginPath(); x.arc(l.q.x, l.q.y, 2.4, 0, 7); x.fill();

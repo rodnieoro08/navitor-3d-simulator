@@ -1,6 +1,6 @@
 {
   "name": "navitor-3d-simulator",
-  "version": "17.0.0",
+  "version": "17.1.0",
   "description": "Unofficial 3D cath-lab teaching simulator for new TAVI implanters (Navitor Vision / FlexNav case). Not an Abbott product.",
   "scripts": {
     "build": "node build.mjs",

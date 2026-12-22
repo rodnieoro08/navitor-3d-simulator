@@ -239,7 +239,7 @@ export class Sim {
     if (Math.abs(d.lat) > 2.6) { F.deployOffCentre = true; miss.push('a centred shaft (' + Math.abs(d.lat).toFixed(1) + ' mm off)'); }
     if (!this.wire.hold) { F.deployNoHold = true; miss.push('the wire fixed'); }
     F.deployStarts = (F.deployStarts || 0) + 1;
-    if (miss.length) { F.deployUnready = (F.deployUnready || 0) + 1; this.log('deployUnready', { z: +z.toFixed(1), lat: +d.lat.toFixed(1), view: vi.cuspOverlap, hold: this.wire.hold }); this.say('You started to deploy without ' + miss.join(', ') + '. It is allowed but scored as a miss, and the valve will land where the system is. You can still re-sheath fully and start again.', 9); }
+    if (miss.length) { F.deployUnready = (F.deployUnready || 0) + 1; this.log('deployUnready', { z: +z.toFixed(1), lat: +d.lat.toFixed(1), view: vi.cuspOverlap, hold: this.wire.hold }); this.say('You started to deploy without ' + miss.join(', ') + ', which is scored as a miss. You can still re-sheath fully and start again.', 9); }
   }
   // the wire is back in the middle of the ventricle, clear of the apex and still across the valve
   wireMid() { const z = this.wire.s - this.lm.ann; return !this.wire.removed && z >= 38 && z <= 51; }
