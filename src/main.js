@@ -4,7 +4,11 @@ import { buildScene } from './scene.js';
 import { Device, PARTS } from './device.js';
 import { Sim } from './sim.js';
 import { Views } from './view.js';
-import { UI, store } from './ui.js';
+import { UI } from './ui.js';
+import { store } from './dom.js';
+import { createHandle } from './handle/index.js';
+import { HandleUI } from './handle-ui.js';
+import { Recorder } from './session.js';
 import { Bench } from './bench.js';
 
 const $ = (s) => document.querySelector(s), root = $('#app'), errors = []; addEventListener('error', e => errors.push(String(e.message)));
@@ -16,14 +20,16 @@ $('#gl').addEventListener('webglcontextlost', (e) => { e.preventDefault(); ui.to
 
 let paused = false, last = performance.now(), acc = 0, clock = 0, uiT = 0, slow = 0, quick = 0; const maxQ = views.quality; const manual = /[?&]test\b/.test(location.search);
 const PATIENTS = [sim.cfg.seed, 1, 2, 3, 4, 5, 6, 7]; let patient = 0;
+const recorder = new Recorder(sim);
 const app = {
+  recorder,
   pause(p) { paused = p; }, highlight(id) { (root.dataset.screen === 'case' ? device : bench.dev).setHighlight(id); },
   // the first case is always the same patient; each new case after that moves on to the next of eight tested ones (the menu's Restart keeps the patient)
   restart(next = false) { if (next) patient = (patient + 1) % PATIENTS.length; sim.cfg.seed = PATIENTS[patient]; ui.demo.on = false; sim.reset(true); if (next) sim.say('A new patient. The rotation and the arch are a little different.', 5); sim.started = true; views.zoom = 1; views.follow(); views.updateTarget(true); ui.applySettings(); ui.setTab('shaft'); screen('case'); },
   start(mode) { ui.setMode(mode); app.restart(); },
   openBench() { bench.title = false; bench.spin = true; bench.zoom = 1; bench.setOpen(1.35); benchPanel(); screen('bench'); },
 };
-const ui = new UI(sim, views, app);
+const ui = new UI(sim, views, app), handle = createHandle(sim, { store, onMove: () => ui.demo.stop() }); ui.hw = new HandleUI(ui, handle);
 function screen(s) { const was = root.dataset.screen; root.dataset.screen = s; bench.title = s === 'title'; views.off = s !== 'case'; if (s !== 'bench' && was === 'bench') { $('#guide').hidden = false; $('#foot2').hidden = false; $('#benchFoot').hidden = true; ui.key = ''; } views.size(); $('#partCard').hidden = true; app.highlight(null); device.setHighlight(null); ui.refresh(); if (s === 'case') $('#gNow').focus?.(); }
 
 // ---------------------------------------------------------------- the valve on its own
@@ -41,7 +47,8 @@ function benchPanel() {
 
 // ---------------------------------------------------------------- loop
 const STEP = 1 / 30;
-function tick(dt) { const playing = root.dataset.screen === 'case' && !paused; if (playing) { acc += dt; while (acc >= STEP) { if (ui.demo.on) ui.demo.tick(STEP); sim.update(STEP); acc -= STEP; } } clock += dt; }
+function simStep() { ui.hw.tick(STEP, true); if (ui.demo.on) ui.demo.tick(STEP); sim.update(STEP); recorder.sample(STEP); }
+function tick(dt) { const playing = root.dataset.screen === 'case' && !paused; acc += dt; while (acc >= STEP) { if (playing) simStep(); else ui.hw.tick(STEP, false); acc -= STEP; } clock += dt; }
 function draw(dt) { if (root.dataset.screen === 'case') { device.update(sim, paused ? 0 : dt); views.render(dt, clock); } else { views.size(); bench.render(dt, clock); } }
 function frame(now) {
   const real = (now - last) / 1000, dt = Math.min(0.25, real); last = now; tick(dt); draw(dt); uiT += dt; if (uiT > 0.055) { uiT = 0; ui.refresh(); }
@@ -59,4 +66,4 @@ async function checkBuild() { if (!/^https?:/.test(location.protocol) || !myBuil
 $('#updReload').addEventListener('click', () => { location.replace(location.pathname + '?v=' + (window.__latestBuild || Date.now())); }); document.addEventListener('visibilitychange', () => { if (!document.hidden) checkBuild(); }); setTimeout(checkBuild, 1500); window.__checkBuild = checkBuild;
 
 // ---------------------------------------------------------------- hook for the tests (open the page with ?test: no animation loop, the test steps the clock)
-window.__sim = { sim, views, ui, world, device, bench, app, THREE, errors, get state() { return sim.snapshot(); }, step(sec) { for (let i = 0; i < Math.round(sec * 30); i++) { if (ui.demo.on) ui.demo.tick(STEP); sim.update(STEP); } clock += sec; ui.refresh(); }, draw(snap = true) { if (snap) views.updateTarget(true); for (let i = 0; i < 2; i++) draw(0.03); ui.refresh(); } };
+window.__sim = { handle, recorder, sim, views, ui, world, device, bench, app, THREE, errors, get state() { return sim.snapshot(); }, step(sec) { for (let i = 0; i < Math.round(sec * 30); i++) { if (paused || root.dataset.screen !== 'case') ui.hw.tick(STEP, false); else simStep(); } clock += sec; ui.refresh(); }, draw(snap = true) { if (snap) views.updateTarget(true); for (let i = 0; i < 2; i++) draw(0.03); ui.refresh(); } };

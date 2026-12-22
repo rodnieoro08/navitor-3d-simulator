@@ -157,7 +157,30 @@ The interface is new, and several teaching points were corrected. **If you used 
 - **The yellow line** in step 2 can always be found: until it comes into view, an arrow says which way it is and how far.
 - **On the way out** the C-arm turns to the arch view by itself, so you can see the nosecone close.
 
+### Version 18: the real handle
+
+- **Use the real handle.** The case can be worked with a FlexNav handle in a sensor cradle. The start screen has a set-up: connect, move each part once, set the end points.
+- **One instruction still, in the words of the handle.** Buttons for anything the handle does are gone from the screen. Controls without a sensor stay on it.
+- **Out of step.** A real wheel keeps turning when the simulator refuses it. The screen then says how far to turn it back, and shows both positions.
+- **No signal.** The case pauses, and carries on when the signal is back or with the on-screen controls.
+- **Your landing.** The score sheet draws the depth of both sides and the capsule speed. Finished cases are kept in the browser, by trainee, and can be saved as a spreadsheet.
+- **Starting place in step 5.** In the guided case one push now stops with the marker where it should be. Letting go a moment early could make the valve land just out of range.
+
 The notes on versions 4 to 16 are in [docs/history.md](docs/history.md).
+
+## The real handle
+
+![A case worked with the practice handle](docs/v18-handle-case.jpg)
+
+> The sensor boards have not been run on real hardware yet. Everything here was tested with a practice handle that sends the same data.
+
+Use Chrome or Edge on a computer: other browsers may not be able to connect. *Use the real handle* on the start screen, then USB cable or Bluetooth. *Practice handle* needs no hardware and goes through the same link.
+
+The first time, set the end points: five short moves teach the simulator where this handle clicks and stops, so the number of wheel turns does not have to be known. Until then the screen assumes 5 turns, which is an estimate. Use only a demo or training handle that will never be used on a patient.
+
+| Set-up | Score sheet |
+|---|---|
+| ![Handle set-up](docs/v18-handle-setup.jpg) | ![The landing graphs](docs/v18-score.jpg) |
 
 ## For developers
 
@@ -167,6 +190,7 @@ The whole trainer is one file, `index.html`, built from `src/` and [three.js](ht
 npm install
 npm run build        # writes index.html
 npm test             # logic, physics, anatomy, guide and bone tests, about 6 seconds
+npm run test:handle  # connects the practice handle and plays the case with it (needs Chrome)
 npm run test:ui      # plays the case at eleven screen sizes by following the on-screen instructions, about 7 minutes (needs Chrome)
 ```
 
@@ -181,6 +205,9 @@ npm run test:ui      # plays the case at eleven screen sizes by following the on
 | `src/anatomy.js`, `src/scene.js`, `src/bones.js` | Vessels, heart, contrast and bones |
 | `src/device.js`, `src/tube.js`, `src/centreline.js` | The valve and the delivery system |
 | `src/view.js`, `src/overlays.js` | The X-ray and 3D views, labels and measurements |
-| `src/ui.js`, `src/bench.js`, `src/main.js`, `src/style.css`, `src/template.html` | The interface, the valve on its own, start-up |
+| `src/handle/`, `firmware/` | The link to the real handle, and the program on its sensor boards |
+| `src/handle-ui.js` | Handle set-up, prompts, signal loss and the practice handle |
+| `src/session.js`, `src/debrief.js` | Recording the landing, its graphs, and the list of past cases |
+| `src/ui.js`, `src/dom.js`, `src/bench.js`, `src/main.js`, `src/style.css`, `src/template.html` | The interface, the valve on its own, start-up |
 
 Open the page with `?test` at the end of the address to stop its clock and step it from the console through `window.__sim`.
