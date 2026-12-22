@@ -176,7 +176,7 @@ The notes on versions 4 to 16 are in [docs/history.md](docs/history.md).
 
 Use Chrome or Edge on a computer: other browsers may not be able to connect. *Use the real handle* on the start screen, then USB cable or Bluetooth. *Practice handle* needs no hardware and goes through the same link.
 
-The first time, set the end points: five short moves teach the simulator where this handle clicks and stops, so the number of wheel turns does not have to be known. Until then the screen assumes 5 turns, which is an estimate. Use only a demo or training handle that will never be used on a patient.
+The first time, set the end points: five short moves teach the simulator where this handle clicks and stops, so the number of wheel turns does not have to be known. Until then the screen assumes 5 turns, which is an estimate. The sensor board counts from power-up, so each time it is connected turn the wheel back until it stops and press *The wheel is all the way back*. Use only a demo or training handle that will never be used on a patient.
 
 | Set-up | Score sheet |
 |---|---|

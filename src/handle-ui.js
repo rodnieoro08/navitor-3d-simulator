@@ -58,7 +58,7 @@ export class HandleUI {
   async drop() { this.using = false; this.quiet = 0; this.fit = {}; this.seen = {}; this.base = null; await this.h.disconnect(); this.ui.key = ''; }
   async connect(kind, s) {
     if (this.busy) return; this.busy = true; const err = $('[data-err]', s); err.textContent = kind === 'test' ? '' : 'Choose the handle in the window that your browser opens.';
-    try { this.seen = {}; this.base = null; this.cal = 0; await this.h.connect(kind); this.kind = kind; this.quiet = 0; err.textContent = ''; } catch (e) { err.textContent = e.message; } this.busy = false; this.live && this.live();
+    try { this.seen = {}; this.base = null; this.cal = 0; this.backBoot = undefined; await this.h.connect(kind); this.kind = kind; this.quiet = 0; err.textContent = ''; } catch (e) { err.textContent = e.message; } this.busy = false; this.live && this.live();
   }
 
   // ---------------------------------------------------------------- set-up: connect, check, set the end points, start position
@@ -69,9 +69,9 @@ export class HandleUI {
       <div data-on hidden>${DRAWING}<div data-pad></div>
       <section><h3>2. Move each part once</h3><ul class="hparts">${PARTS.map(([k, name, how]) => `<li data-k="${k}"><i>✓</i><div><b>${name}</b><span>${how}</span></div><em></em></li>`).join('')}</ul></section>
       <section data-s="cal"><h3>3. Set the end points</h3><p class="src" data-calnote></p><div class="hcal" data-calbox><ol>${this.h.calibrate.steps.map(q => `<li>${q.text}</li>`).join('')}</ol><p class="herr" data-calerr role="status"></p><button class="go" type="button" data-a="mark">Done, it is there</button></div><div class="btns"><button type="button" data-a="recal">Set the end points</button></div></section>
-      <section><h3>4. Ready to start</h3><ul class="hready"><li data-r="wheel"><i>✓</i>Wheel turned all the way back</li><li data-r="slide"><i>✓</i>Macro slide fully forward</li></ul><div class="btns"><button class="big" type="button" data-a="done"></button></div></section></div>`);
+      <section><h3>4. Ready to start</h3><ul class="hready"><li data-r="wheel"><i>✓</i>Turn the wheel back until it stops</li><li data-r="slide"><i>✓</i>Macro slide fully forward</li></ul><div class="btns"><button type="button" data-a="zero">The wheel is all the way back</button><button class="big" type="button" data-a="done"></button></div></section></div>`);
     const q = (x) => $(x, s), no = []; for (const k of ['usb', 'bluetooth']) if (!can[k]) { q(`[data-k=${k}]`).disabled = true; no.push(k === 'usb' ? 'USB' : 'Bluetooth'); } q('[data-no]').textContent = no.length ? `This browser cannot use ${no.join(' or ')}. Open the trainer in Chrome or Edge on a computer to connect the handle.` : ''; if (ui.phone.matches) q('[data-k=test]').hidden = true;
-    $$('[data-c] button', s).forEach(b => { b.onclick = () => this.connect(b.dataset.k, s); }); q('[data-a=off]').onclick = () => this.drop(); q('[data-a=recal]').onclick = () => { this.doCal = true; this.cal = 0; this.msg = ''; this.live(); }; q('[data-a=mark]').onclick = () => this.mark(); q('[data-a=done]').onclick = () => { ui.closeSheet(); };
+    $$('[data-c] button', s).forEach(b => { b.onclick = () => this.connect(b.dataset.k, s); }); q('[data-a=off]').onclick = () => this.drop(); q('[data-a=recal]').onclick = () => { this.doCal = true; this.cal = 0; this.msg = ''; this.live(); }; q('[data-a=mark]').onclick = () => this.mark(); q('[data-a=zero]').onclick = () => { if (this.h.calibrate.zero()) this.backBoot = this.h.ctl.boot; this.live(); }; q('[data-a=done]').onclick = () => { ui.closeSheet(); };
     $('[data-ribs]', s).innerHTML = Array.from({ length: 12 }, () => '<path/>').join(''); const ribs = $$('[data-ribs] path', s), steps = $$('.hcal li', s);
     this.live = () => {
       const st = this.h.status, L = this.h.live, live = st.state === 'live' && !!L, off = st.state === 'off'; set(q('[data-state]'), 'text', off ? 'Plug the base unit into this computer, or switch it on, then choose how to connect.' : live ? `Connected ${KIND[st.kind]}.` : 'Connected. Waiting for the first signal…'); set(q('[data-c]'), 'hid', !off); set(q('[data-no]'), 'hid', !off); set(q('[data-d]'), 'hid', off); set(q('[data-on]'), 'hid', !live); if (!live) return;
@@ -81,12 +81,13 @@ export class HandleUI {
       const done = this.calibrated(), practice = st.kind === 'test', able = L.wheel !== null; set(q('[data-calbox]'), 'hid', !this.doCal); set(q('[data-a=recal]'), 'hid', this.doCal || !able); set(q('[data-a=recal]'), 'text', done ? 'Set them again' : 'Set the end points'); tog(q('[data-a=recal]'), 'go', !done);
       set(q('[data-calnote]'), 'text', !able ? 'The wheel sensor is not working, so its end points cannot be set. Check the clip on the wheel.' : this.doCal ? 'Five short moves teach the simulator where this handle clicks and stops.' : practice ? 'The practice handle is already set.' : done ? 'Set, and remembered in this browser. Do it again if the clip has been moved.' : 'Not set yet. Until then the wheel on the screen will not match the real one.');
       if (this.doCal) { steps.forEach((li, i) => { set(li, 'cls', i < this.cal ? 'ok' : i === this.cal ? 'cur' : ''); }); set(q('[data-calerr]'), 'text', this.msg); }
-      const w = L.wheel === null || L.wheel <= 0.015, sl = L.slide === null || L.slide <= 0.08; tog(q('[data-r=wheel]'), 'ok', w); tog(q('[data-r=slide]'), 'ok', sl); const b = q('[data-a=done]'), fresh = !inCase; set(b, 'text', fresh ? 'Back to the start screen' : 'Back to the case'); tog(b, 'go', done && !this.doCal && (inCase || (w && sl))); $$('.hready', s).forEach(x => set(x, 'hid', inCase));
+      // the board counts from power-up and takes the wheel to be all the way back then, so its 0% proves nothing until the trainee has said so once
+      if (practice && this.backBoot === undefined) this.backBoot = this.h.ctl.boot; const w = L.wheel === null || L.wheel <= 0.015 && this.backBoot === this.h.ctl.boot; set(q('[data-a=zero]'), 'hid', w || !done || this.doCal); const sl = L.slide === null || L.slide <= 0.08; tog(q('[data-r=wheel]'), 'ok', w); tog(q('[data-r=slide]'), 'ok', sl); const b = q('[data-a=done]'), fresh = !inCase; set(b, 'text', fresh ? 'Back to the start screen' : 'Back to the case'); tog(b, 'go', done && !this.doCal && (inCase || (w && sl))); $$('.hready', s).forEach(x => set(x, 'hid', inCase));
     }; this.live();
   }
   mark() {
     const steps = this.h.calibrate.steps, r = this.h.calibrate.mark(steps[this.cal].id); if (!r.ok) { this.msg = r.message; this.cal = this.cal >= 3 ? 3 : 0; if (this.h.live && this.h.live.slide === null && this.cal === 3) { this.doCal = false; } return; }
-    this.msg = ''; this.cal++; if (r.done || (this.cal === 3 && !this.on('slide'))) { this.doCal = false; this.ui.beep('ok'); }
+    this.msg = ''; this.cal++; if (this.cal === 3) this.backBoot = this.h.ctl.boot; if (r.done || (this.cal === 3 && !this.on('slide'))) { this.doCal = false; this.ui.beep('ok'); }
   }
 
   // ---------------------------------------------------------------- the practice handle: a pretend handle worked with the mouse. It goes through the same link as the real one

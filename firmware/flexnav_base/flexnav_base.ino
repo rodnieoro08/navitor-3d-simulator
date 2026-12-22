@@ -1,5 +1,5 @@
 // Base unit for the FlexNav bench. Board: any ESP32-S3 with native USB. Teaching use only.
-// Arduino IDE: "esp32" board package by Espressif, USB CDC On Boot = Enabled. No extra library.
+// Arduino IDE: "esp32" board package by Espressif (3 or 4), USB CDC On Boot = Enabled. No extra library.
 // It takes each line from the handle, adds how far the catheter has been pushed in, and passes it to the computer by USB.
 // With no handle connected it stays silent, so the simulator says "No signal" instead of showing a handle that is not there.
 //
@@ -7,6 +7,7 @@
 //   Bus (SDA 8, SCL 9)      AS5600 0x36 behind the roller under the catheter
 //   Pin 5                   status light, 330 Ohm to GND: steady = both work, slow blink = no handle, fast blink = no roller sensor
 #include <Wire.h>
+#include <esp_random.h>
 #include "handle_core.h"
 
 const int SDA_PIN = 8, SCL_PIN = 9, LIGHT = 5, HANDLE_RX = 6;
@@ -15,6 +16,7 @@ const float ROLLER_MM = 20.0f;  // the simulator's push gain corrects the rest
 
 Unwrap shaft;
 bool rollerOk = false;
+uint16_t bootId = 0;
 char in[160];
 int inLen = 0;
 uint32_t lastHandle = 0;
@@ -33,6 +35,7 @@ void forward() {
   Reading r;
   if (!parseLine(in, r)) return;
   lastHandle = millis();
+  r.boot ^= bootId;  // a restart of either board starts its counts again
   r.adv = shaftHundredths(shaft.total, ROLLER_MM);
   r.sensors = rollerOk ? r.sensors | S_SHAFT : r.sensors & ~S_SHAFT;
   char out[140];
@@ -46,6 +49,7 @@ void setup() {
   Serial1.begin(230400, SERIAL_8N1, HANDLE_RX, -1);
   Wire.begin(SDA_PIN, SCL_PIN, 400000);
   pinMode(LIGHT, OUTPUT);
+  bootId = esp_random();
 }
 
 void loop() {

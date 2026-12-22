@@ -1,21 +1,19 @@
 // Clip-on sensor board for a FlexNav handle. Board: any ESP32-S3 with native USB. Teaching use only.
-// Arduino IDE: "esp32" board package by Espressif, USB CDC On Boot = Enabled, library "STM32duino VL53L4CD".
+// Arduino IDE: "esp32" board package by Espressif (3 or 4), USB CDC On Boot = Enabled, library "STM32duino VL53L4CD".
 // It sends one text line 100 times a second by USB and 50 times a second by Bluetooth. The computer does the calibration.
 //
 //   Bus A (SDA 8, SCL 9)    wheel AS5600 0x36, slide VL53L4CD 0x29, tilt LSM6DSOX 0x6A
 //   Bus B (SDA 17, SCL 18)  MICRO wheel AS5600 0x36 (same fixed address, so it needs its own bus)
 //   Pin 6                   the same line for the base unit (firmware/flexnav_base), 230400 baud
 //   Pin 4                   thin force sensor on the lock button: 3V3 - sensor - pin 4 - 10 kOhm - GND
-#include <BLE2902.h>
-#include <BLEDevice.h>
-#include <BLEServer.h>
 #include <Wire.h>
+#include <esp_random.h>
 #include <vl53l4cd_class.h>
+#include "ble_uart.h"
 #include "handle_core.h"
 
 const int SDA_A = 8, SCL_A = 9, SDA_B = 17, SCL_B = 18, LOCK_PIN = 4, BASE_TX = 6;
 const uint8_t AS5600 = 0x36, LSM6 = 0x6A;
-const char *UART_SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e", *UART_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
 
 VL53L4CD tof(&Wire, -1);
 Unwrap wheelTurns, microTurns;
@@ -23,13 +21,6 @@ Roll roll;
 Reading now;
 bool hasImu = false, hasTof = false, lockDown = false;
 int lockRest = 0;
-BLECharacteristic *tx = nullptr;
-volatile bool bleOn = false;
-
-struct Conn : BLEServerCallbacks {
-  void onConnect(BLEServer *) override { bleOn = true; }
-  void onDisconnect(BLEServer *s) override { bleOn = false; s->startAdvertising(); }
-};
 
 bool readRegs(TwoWire &w, uint8_t addr, uint8_t reg, uint8_t *out, int n) {
   w.beginTransmission(addr);
@@ -110,16 +101,8 @@ void setup() {
   lockRest = sum / 64;
   setBit(S_LOCK, lockRest < 2500);  // higher: the sensor is squeezed or shorted
 
-  BLEDevice::init("FlexNav handle");
-  BLEDevice::setMTU(185);
-  BLEServer *srv = BLEDevice::createServer();
-  srv->setCallbacks(new Conn());
-  BLEService *s = srv->createService(UART_SERVICE);
-  tx = s->createCharacteristic(UART_TX, BLECharacteristic::PROPERTY_NOTIFY);
-  tx->addDescriptor(new BLE2902());
-  s->start();
-  BLEDevice::getAdvertising()->addServiceUUID(UART_SERVICE);
-  BLEDevice::startAdvertising();
+  bleBegin();
+  now.boot = esp_random();
 }
 
 void loop() {
@@ -143,7 +126,7 @@ void loop() {
   if (n) {
     Serial.write((const uint8_t *)line, n);
     Serial1.write((const uint8_t *)line, n);
-    if (bleOn && now.seq % 2 == 0) { tx->setValue((uint8_t *)line, n); tx->notify(); }
+    if (now.seq % 2 == 0 && bleConnected()) bleSend(line, n);
   }
   now.seq++;
 }

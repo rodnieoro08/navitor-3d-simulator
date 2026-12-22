@@ -16,6 +16,7 @@ struct Reading {
   int32_t roll = 0;              // 0.01 degree
   int32_t adv = 0, twist = 0;    // shaft sensor, stage 2
   uint8_t sensors = 0;
+  uint16_t boot = 0;  // drawn at power-up, so the computer can tell that the counts began again
 };
 
 inline uint8_t crc8(const char *s, int n) {
@@ -29,8 +30,8 @@ inline uint8_t crc8(const char *s, int n) {
 
 // Returns the length, or 0 if the buffer is too small.
 inline int formatLine(char *out, int size, const Reading &r) {
-  int n = snprintf(out, size, "H1,%lu,%lu,%ld,%ld,%ld,%u,%ld,%ld,%ld,%u", (unsigned long)r.seq, (unsigned long)r.ms,
-                   (long)r.wheel, (long)r.micro, (long)r.slide, r.buttons, (long)r.roll, (long)r.adv, (long)r.twist, r.sensors);
+  int n = snprintf(out, size, "H1,%lu,%lu,%ld,%ld,%ld,%u,%ld,%ld,%ld,%u,%u", (unsigned long)r.seq, (unsigned long)r.ms,
+                   (long)r.wheel, (long)r.micro, (long)r.slide, r.buttons, (long)r.roll, (long)r.adv, (long)r.twist, r.sensors, r.boot);
   if (n <= 0 || n + 5 > size) return 0;
   return n + snprintf(out + n, size - n, "*%02X\n", crc8(out, n));
 }
@@ -39,13 +40,13 @@ inline int formatLine(char *out, int size, const Reading &r) {
 inline bool parseLine(const char *line, Reading &r) {
   const char *star = strrchr(line, '*');
   if (!star || strncmp(line, "H1,", 3) != 0) return false;
-  unsigned sum, buttons, sensors;
+  unsigned sum, buttons, sensors, boot;
   if (sscanf(star + 1, "%2X", &sum) != 1 || crc8(line, (int)(star - line)) != sum) return false;
   unsigned long seq, ms;
   long wheel, micro, slide, roll, adv, twist;
-  if (sscanf(line, "H1,%lu,%lu,%ld,%ld,%ld,%u,%ld,%ld,%ld,%u*", &seq, &ms, &wheel, &micro, &slide, &buttons, &roll, &adv, &twist, &sensors) != 10) return false;
+  if (sscanf(line, "H1,%lu,%lu,%ld,%ld,%ld,%u,%ld,%ld,%ld,%u,%u*", &seq, &ms, &wheel, &micro, &slide, &buttons, &roll, &adv, &twist, &sensors, &boot) != 11) return false;
   r.seq = seq; r.ms = ms; r.wheel = wheel; r.micro = micro; r.slide = slide; r.buttons = buttons;
-  r.roll = roll; r.adv = adv; r.twist = twist; r.sensors = sensors;
+  r.roll = roll; r.adv = adv; r.twist = twist; r.sensors = sensors; r.boot = boot;
   return true;
 }
 
