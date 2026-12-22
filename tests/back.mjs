@@ -9,13 +9,13 @@ const fresh = () => { const s = new Sim(F, P); s.started = true; s.act.setCarm(0
 const up = (s, sec) => { for (let i = 0; i < sec * 30; i++) s.update(dt); };
 function to(s, ph) { // clean run up to the START of phase ph
   if (ph >= 2) D.goPhase1(); if (ph >= 3) { D.goDesc(); D.setRotation(); } if (ph >= 4) D.goArch(); if (ph >= 5) { D.goCross(); D.alignAt(); s.act.setCarm(-30, -30); D.press(); }
-  if (ph >= 6) D.toLock(); if (ph >= 7) { D.secondView(); s.act.unlock(); } if (ph >= 8) { D.release('fast'); } if (ph >= 9) { D.phase8(); }
+  if (ph >= 6) D.toLock(); if (ph >= 7) { D.secondView(); D.prep(); s.act.unlock(); } if (ph >= 8) { D.release('fast'); } if (ph >= 9) { D.phase8(); }
   return s;
 }
 function finishFrom(s) { // complete the case from whatever phase it is in
   let g = 0; while (!s.finished && g++ < 12) { const p = s.phase;
     if (p === 1) D.goPhase1(); else if (p === 2) { D.goDesc(); D.setRotation(); } else if (p === 3) D.goArch(); else if (p === 4) { D.goCross(); D.alignAt(); s.act.setCarm(-30, -30); D.press(); }
-    else if (p === 5) { D.press(); D.toLock(); } else if (p === 6) { D.secondView(); s.act.unlock(); D.release('fast'); } else if (p === 7) { D.release('fast'); }
+    else if (p === 5) { D.press(); D.toLock(); } else if (p === 6) { D.secondView(); D.release('fast'); } else if (p === 7) { D.release('fast'); }
     else if (p === 8) D.phase8(); else if (p === 9) { D.phase9(); } if (s.fx) { let w = 0; while (s.fx && w++ < 300) s.update(dt); } }
   return s.finished;
 }
@@ -42,24 +42,24 @@ for (let p = 2; p <= 9; p++) {
   const s = to(fresh(), p); ok(s.phase === p, `reached phase ${p}`);
   const ok1 = s.act.backPhase(); ok(ok1 === true && expect[p](s), `phase ${p} -> ${s.phase}: state set up (s=${s.dev.s.toFixed(0)}, f=${s.dev.f.toFixed(2)}, locked ${s.dev.locked}, released ${s.dev.released})`);
   consistent(s, `back ${p}->${p - 1}`);
-  ok(/Back to phase/.test(s.note) && /not a miss/i.test(s.note) && /went back from phase/.test(s.coach), `back ${p}->${p - 1}: note + coach line explain it: "${s.note.slice(0, 60)}..."`);
+  ok(/Back to step/.test(s.note) && /not a miss/i.test(s.note) && /went back from step/.test(s.coach), `back ${p}->${p - 1}: note + coach line explain it: "${s.note.slice(0, 60)}..."`);
   up(s, 0.5); ok(s.phase === p - 1 && !s.fx, `back ${p}->${p - 1}: the new phase is stable after 0.5 s (no instant forward/failure)`);
   ok(finishFrom(s) && s.score, `back ${p}->${p - 1}: gates still work going forward again and the full case can be completed`);
-  ok(s.score.passed === 9, `back ${p}->${p - 1}: a clean run with a Back keeps 9/9 (Back is not a miss): ${s.score.passed}/${s.score.total}`);
-  ok(s.score.wentBack.length === 1 && s.score.wentBack[0].to === p - 1 && new RegExp('Went back to phase ' + (p - 1)).test(s.score.wentBack[0].text), `back ${p}->${p - 1}: score sheet notes "${s.score.wentBack[0].text.slice(0, 48)}..."`);
+  ok(s.score.passed === 10, `back ${p}->${p - 1}: a clean run with a Back keeps 10/10 (Back is not a miss): ${s.score.passed}/${s.score.total}`);
+  ok(s.score.wentBack.length === 1 && s.score.wentBack[0].to === p - 1 && new RegExp('Went back from step ' + p + ' to step ' + (p - 1)).test(s.score.wentBack[0].text), `back ${p}->${p - 1}: score sheet notes "${s.score.wentBack[0].text.slice(0, 48)}..."`);
 }
 console.log('== repeated back, back/forward/back ==');
 { const s = to(fresh(), 7); s.act.backPhase(); s.act.backPhase(); s.act.backPhase(); ok(s.phase === 4, 'three Backs in a row from 7 -> 4'); consistent(s, 'triple back');
-  ok(finishFrom(s) && s.score.passed === 9 && s.score.wentBack.length === 3, 'case completes after three Backs, 9/9, three informational lines'); }
+  ok(finishFrom(s) && s.score.passed === 10 && s.score.wentBack.length === 3, 'case completes after three Backs, 10/10, three informational lines'); }
 { const s = to(fresh(), 5); D.toLock(); s.act.backPhase(); ok(s.phase === 5 && s.dev.f === 0, 'back from 6 re-sheathes the valve completely'); D.toLock(); ok(s.phase === 6 && s.dev.locked, 'the real wheel reaches the 80% lock again'); }
 { const s = to(fresh(), 8); const rel = s.flags.finalDepthNcc; s.act.backPhase(); ok(s.phase === 7 && !s.dev.released, 'back from 8: the valve is un-released (restored just before the last turn)'); D.release('fast'); ok(s.phase === 8 && s.dev.released && Math.abs(s.flags.finalDepthNcc - rel) < 1.5, `re-release gives a comparable depth (${rel.toFixed(1)} -> ${s.flags.finalDepthNcc.toFixed(1)} mm)`); }
 console.log('== misses stay (no farming a clean sheet) ==');
 { // skipped alignment check, then go back and do it properly: the miss stays
   const s = fresh(); D.goPhase1(); D.goDesc(); D.setRotation(); D.goArch(); D.goCross(); s.act.skipAlign(); ok(s.phase === 5 && s.flags.alignSkipped, 'alignment check skipped (scored miss)');
   s.act.backPhase(); ok(s.phase === 4, 'back to phase 4'); D.goCross(); D.alignAt(); ok(s.chk.alignConfirmed, 'alignment now confirmed properly'); finishFrom(s);
-  const al = s.score.rows.find(r => r.id === 'align'); ok(s.finished && !al.pass && al.kept !== undefined && /earlier|skipped|re-check|stays/.test(al.result + al.feedback), 'alignment row stays a MISS after redoing it: ' + al.result.slice(0, 80)); ok(s.score.passed < 9, 'sheet is not clean (' + s.score.passed + '/9)'); }
+  const al = s.score.rows.find(r => r.id === 'align'); ok(s.finished && !al.pass && al.kept !== undefined && /earlier|skipped|re-check|stays/.test(al.result + al.feedback), 'alignment row stays a MISS after redoing it: ' + al.result.slice(0, 80)); ok(s.score.passed < 10, 'sheet is not clean (' + s.score.passed + '/9)'); }
 { // wheel-for-nosecone counter then back and redo
-  const s = to(fresh(), 8); s.act.wheel(-0.1); ok(s.flags.nosecWheelTry > 0, 'nosecone-by-wheel attempt counted'); s.act.backPhase(); s.act.backPhase(); finishFrom(s);
+  const s = to(fresh(), 8); for (let i = 0; i < 2.2 / dt; i++) s.update(dt); s.act.wheel(-0.1); ok(s.flags.nosecWheelTry > 0, 'nosecone-by-wheel attempt counted'); s.act.backPhase(); s.act.backPhase(); finishFrom(s);
   const nr = s.score.rows.find(r => r.id === 'nose'); ok(!nr.pass, 'nosecone row still a miss after going back twice and finishing'); }
 { // sloppy deployment (bad press / tension), its row failures must survive a back + redo
   const s = fresh(); D.goPhase1(); D.goDesc(); D.setRotation(); D.goArch(); D.goCross(); D.alignAt(); s.act.setCarm(-30, -30); s.act.setPress(0.95); s.act.setWireTension(0); D.toLock(); s.act.unlock(); s.act.setPacing('fast'); s.input = { deploy: 1, deployFast: 1 }; let g = 0; while (s.phase === 7 && g++ < 9000) s.update(dt); s.input = {};

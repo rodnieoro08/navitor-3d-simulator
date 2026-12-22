@@ -1,263 +1,190 @@
-// Monitor (C-arm orthographic, fluoro post-process or anatomy), 3D panel (perspective / orbit) and the 2D overlay.
-import { loadOverlays } from './overlays.js';
+// One renderer, one canvas, two views: the X-ray view (C-arm, orthographic) and the 3D view. One is the main image, the other a small inset (or both side by side).
+// A second 2D canvas on top carries the guides, the measurements and the labels.
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { D2R, R2D, clamp, lerp, smooth, beamDir, fmtLao, fmtCra, wrap180 } from './util.js';
-import { lumenUniforms, wallClip } from './scene.js';
+import { loadOverlays } from './overlays.js';
+import { D2R, clamp, lerp, smooth, beamDir } from './util.js';
+import { U } from './scene.js';
 import { R_ANN } from './anatomy.js';
-import { DEV } from './device.js';
-import * as PHd from './physics.js';
+import { DEV, PARTS } from './device.js';
 
-const POST_FRAG = `
-precision highp float; varying vec2 vUv; uniform sampler2D tAcc; uniform float uTime; uniform vec2 uRes; uniform float uAspect; uniform float uNoise; uniform float uFail;
-float hash(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
+const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy,0.0,1.0); }';
+// thickness map -> small blurred copy (scatter and glare) -> one exposure value -> detector image
+const LOW_FS = 'varying vec2 vUv; uniform sampler2D tAcc; uniform vec2 uPx; void main(){ float s=0.0; for(int i=0;i<4;i++) for(int j=0;j<4;j++) s+=texture2D(tAcc, vUv+uPx*(vec2(float(i),float(j))-1.5)*2.0).r; gl_FragColor=vec4(vec3(s/16.0),1.0); }';
+const EXP_FS = 'uniform sampler2D tLow; uniform float uBase; void main(){ float s=0.0,w=0.0; for(int i=0;i<9;i++) for(int j=0;j<9;j++){ vec2 p=vec2(float(i),float(j))/8.0; float k=1.0-0.75*length(p-0.5); s+=k*exp(-(uBase+texture2D(tLow, mix(vec2(0.08),vec2(0.92),p)).r)); w+=k; } gl_FragColor=vec4(vec3(s/w),1.0); }';
+const POST_FS = `
+precision highp float; varying vec2 vUv; uniform sampler2D tAcc; uniform sampler2D tLow; uniform sampler2D tExp; uniform vec2 uPx; uniform vec2 uLow; uniform float uBase; uniform float uT; uniform float uAspect; uniform float uNoise; uniform float uCorner;
+float h(vec2 p){ vec3 q=fract(vec3(p.xyx)*0.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+float A(vec2 u){ return texture2D(tAcc,u).r; }
+float L(vec2 u){ return (texture2D(tLow,u+uLow*vec2(0.5,0.5)).r+texture2D(tLow,u+uLow*vec2(-0.5,0.5)).r+texture2D(tLow,u+uLow*vec2(0.5,-0.5)).r+texture2D(tLow,u-uLow*vec2(0.5,0.5)).r)*0.25; }
+float gn(vec2 p,float s){ return h(p+s*17.31)+h(p*1.7+s*5.17+3.1)-1.0; }
 void main(){
-  vec2 px = 1.0/uRes; vec2 uv = vUv;
-  float a = texture2D(tAcc, uv).r*0.36 + (texture2D(tAcc, uv+vec2(px.x,0.)).r + texture2D(tAcc, uv-vec2(px.x,0.)).r + texture2D(tAcc, uv+vec2(0.,px.y)).r + texture2D(tAcc, uv-vec2(0.,px.y)).r)*0.16;
-  float n = hash(uv*uRes + vec2(floor(uTime*24.0)*17.13, floor(uTime*24.0)*3.7)) - 0.5;
-  float n2 = hash(uv*uRes*0.5 + vec2(floor(uTime*12.0)*7.1, 1.3)) - 0.5;
-  vec2 c = (uv-0.5)*vec2(uAspect,1.0);
-  float r = length(c);
-  float bg = 0.80 - 0.22*smoothstep(0.1, 0.75, r);
-  float I = bg*exp(-1.7*a);
-  I += (n*0.085 + n2*0.05)*uNoise*(0.4+0.8*I);
-  I = pow(clamp(I,0.0,1.0), 0.92);
-  float mask = smoothstep(0.80, 0.74, r*0.95);
-  I = mix(I, I*0.8+0.05*sin(uTime*40.0), uFail*0.5);
-  gl_FragColor = vec4(vec3(I*mask), 1.0);
+  vec2 u=vUv; float a=A(u)*0.36+(A(u+vec2(uPx.x,0.))+A(u-vec2(uPx.x,0.))+A(u+vec2(0.,uPx.y))+A(u-vec2(0.,uPx.y)))*0.12+(A(u+uPx)+A(u-uPx)+A(u+vec2(uPx.x,-uPx.y))+A(u+vec2(-uPx.x,uPx.y)))*0.04;
+  float low=L(u), T=exp(-(uBase+a)), Tl=exp(-(uBase+low)), I=T*0.9+Tl*0.1, g=texture2D(tExp,vec2(0.5)).r;
+  float x=I/max(g,1e-3); x+=0.30*(I-Tl)/max(g,1e-3);                              // edge enhancement of the image chain
+  vec2 px=u/uPx; float f=floor(uT*24.0); float n=gn(floor(px),f)*0.62+gn(floor(px*0.5),f+7.0)*0.38;
+  x+=n*uNoise*0.085*sqrt(max(x,0.05));
+  x=max(x,0.0); float v=x/(x+0.62); v=pow(clamp(v*1.02,0.0,1.0),1.22)*1.02;       // film-like response: soft highlights, deep metal
+  vec2 c=abs(u-0.5)*vec2(uAspect,1.0), b=vec2(uAspect,1.0)*0.5-uCorner; float d=length(max(c-b+0.002,0.0))-uCorner; float m=1.0-smoothstep(-0.012,0.0,d);
+  v*=mix(0.86,1.0,1.0-smoothstep(0.25,0.95,length((u-0.5)*vec2(uAspect,1.0))));
+  gl_FragColor=vec4(vec3(0.985,1.0,1.01)*v*m,1.0);
 }`;
+// median of 3 x 3 pixels: bone and soft tissue are smooth, so a single odd pixel can only be a rounding error of the graphics chip
+const MED_FS = `varying vec2 vUv; uniform sampler2D tV; uniform vec2 uPx; float s(float i,float j){ return clamp(texture2D(tV,vUv+uPx*vec2(i,j)).r,-8.0,8.0); }
+void o(inout float a, inout float b){ float t=min(a,b); b=max(a,b); a=t; }
+void main(){ float a=s(-1.,-1.),b=s(0.,-1.),c=s(1.,-1.),d=s(-1.,0.),e=s(0.,0.),f=s(1.,0.),g=s(-1.,1.),h=s(0.,1.),i=s(1.,1.);
+ o(b,c);o(e,f);o(h,i);o(a,b);o(d,e);o(g,h);o(b,c);o(e,f);o(h,i);o(a,d);o(f,i);o(e,h);o(b,e);o(d,g);o(c,f);o(e,h);o(e,c);o(g,e);o(e,c); gl_FragColor=vec4(vec3(e),1.0); }`;
+const BG_FS = 'varying vec2 vUv; void main(){ float d=length((vUv-vec2(0.5,0.58))*vec2(1.15,1.0)); vec3 c=mix(vec3(0.118,0.150,0.196),vec3(0.028,0.039,0.058),smoothstep(0.0,0.85,d)); gl_FragColor=vec4(c,1.0); }';
 
 export class Views {
   constructor(sim, world, device, dom) {
     this.sim = sim; this.W = world; this.dev = device; this.dom = dom; this.F = world.F; this.P = world.P;
-    this.mode = 'fluoro'; this.lock = true; this.cutaway = false;
-    this.overlay = loadOverlays();
-    this.zoom = 1;
-    // monitor
-    this.rMon = new THREE.WebGLRenderer({ canvas: dom.mon, antialias: true, preserveDrawingBuffer: true });
-    this.rMon.setClearColor(0x0a0f18, 1); this.rMon.toneMapping = THREE.ACESFilmicToneMapping; this.rMon.toneMappingExposure = 1.0;
-    this.rMon.localClippingEnabled = true;
-    this.camMon = new THREE.OrthographicCamera(-100, 100, 100, -100, 1, 1600);
-    this.rt = new THREE.WebGLRenderTarget(512, 512, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
-    this.postScene = new THREE.Scene(); this.postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-    this.postMat = new THREE.ShaderMaterial({ uniforms: { tAcc: { value: this.rt.texture }, uTime: { value: 0 }, uRes: { value: new THREE.Vector2(512, 512) }, uAspect: { value: 1 }, uNoise: { value: 1 }, uFail: { value: 0 } },
-      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy,0.,1.); }', fragmentShader: POST_FRAG, depthTest: false, depthWrite: false });
-    this.postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.postMat));
-    // 3D panel
-    this.r3 = new THREE.WebGLRenderer({ canvas: dom.td, antialias: true, preserveDrawingBuffer: true, alpha: true });
-    this.r3.setClearColor(0x0d1420, 0); this.r3.localClippingEnabled = true; this.r3.toneMapping = THREE.ACESFilmicToneMapping; this.r3.toneMappingExposure = 1.05;
-    // image-based lighting (a neutral studio room) so the nitinol, pericardium and fabric read as real materials; one PMREM per GL context
-    const mkEnv = (r) => { try { const pm = new THREE.PMREMGenerator(r); pm.compileEquirectangularShader(); const t = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose(); return t; } catch (e) { return null; } };
-    this.env3 = mkEnv(this.r3); this.envMon = mkEnv(this.rMon); world.scene.environmentIntensity = 0.85;
-    this.cam3 = new THREE.PerspectiveCamera(34, 1, 1, 3000);
-    this.controls = new OrbitControls(this.cam3, dom.td);
-    this.controls.enableDamping = true; this.controls.dampingFactor = 0.12; this.controls.enablePan = false; this.controls.enabled = false;
-    this.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE };
-    this.center = new THREE.Vector3(); this.up = new THREE.Vector3(0, 1, 0); this.fov = 90; this.upT = new THREE.Vector3(0, 1, 0);
-    this.centerT = new THREE.Vector3(); this.fovT = 90;
-    this.ctx = dom.ov.getContext('2d');
-    this.sizeAll();
-    this.free3 = false; this._prevLock = true; this.raycaster = new THREE.Raycaster(); this.hoverPart = null;
-    dom.td.addEventListener('pointermove', e => this.hover(e)); dom.td.addEventListener('pointerleave', () => { this.hoverPart = null; this.dev.setHighlight(this.legendPart || null); });
-    dom.td.addEventListener('click', e => this.hover(e, true));
-    this.initCenter();
+    this.main = 'flu'; this.layout = 'pip'; this.overlay = loadOverlays(); this.zoom = 1; this.free = false; this.quality = Math.min(window.devicePixelRatio || 1, 2); this.guided = true; this.showInset = true;
+    const r = this.r = new THREE.WebGLRenderer({ canvas: dom.gl, antialias: true, powerPreference: 'high-performance' }); this.floatOK = !!(r.extensions.has('EXT_color_buffer_float') || r.extensions.has('EXT_color_buffer_half_float'));
+    r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 0.96; r.autoClear = false; r.setClearColor(0x000000, 1);
+    try { const pm = new THREE.PMREMGenerator(r); this.env = pm.fromScene(new RoomEnvironment(), 0.035).texture; pm.dispose(); } catch (e) { this.env = null; }
+    world.scene.environmentIntensity = 0.7;
+    this.camF = new THREE.OrthographicCamera(-100, 100, 100, -100, 1, 1600); this.cam3 = new THREE.PerspectiveCamera(30, 1, 5, 3000);
+    const half = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, stencilBuffer: false };
+    this.rtV = new THREE.WebGLRenderTarget(64, 64, { ...half, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); this.rt = new THREE.WebGLRenderTarget(64, 64, { ...half, samples: 4 }); this.rtLow = new THREE.WebGLRenderTarget(16, 16, half); this.rtExp = new THREE.WebGLRenderTarget(1, 1, half);
+    const quad = (fs, uniforms) => { const s = new THREE.Scene(), m = new THREE.ShaderMaterial({ uniforms, vertexShader: QUAD_VS, fragmentShader: fs, depthTest: false, depthWrite: false, toneMapped: false }); const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m); q.frustumCulled = false; s.add(q); return { s, m, u: uniforms }; };
+    this.qcam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); const base = 1.25;
+    this.pLow = quad(LOW_FS, { tAcc: { value: this.rt.texture }, uPx: { value: new THREE.Vector2() } }); this.pExp = quad(EXP_FS, { tLow: { value: this.rtLow.texture }, uBase: { value: base } });
+    this.pOut = quad(POST_FS, { tAcc: { value: this.rt.texture }, tLow: { value: this.rtLow.texture }, tExp: { value: this.rtExp.texture }, uPx: { value: new THREE.Vector2() }, uLow: { value: new THREE.Vector2() }, uBase: { value: base }, uT: { value: 0 }, uAspect: { value: 1 }, uNoise: { value: 1 }, uCorner: { value: 0.045 } });
+    this.pBg = quad(BG_FS, {}); this.pCopy = quad(MED_FS, { tV: { value: this.rtV.texture }, uPx: { value: new THREE.Vector2() } });
+    this.center = new THREE.Vector3(); this.centerT = new THREE.Vector3(); this.up = new THREE.Vector3(0, 1, 0); this.upT = new THREE.Vector3(0, 1, 0); this.fov = 90; this.fovT = 90; this.orbit = new THREE.Vector3(0, 0, 1);
+    this.ctx = dom.ov.getContext('2d'); this.rects = { flu: { x: 0, y: 0, w: 10, h: 10 }, td: { x: 0, y: 0, w: 10, h: 10 } }; this.labelRects = []; this.safe = { top: 54, bottom: 12 };
+    this.raycaster = new THREE.Raycaster(); this.bindOrbit(); this.size(); this.updateTarget(true);
   }
-  initCenter() { this.updateTarget(true); }
-  sizeAll() {
-    const fit = (r, c) => { const w = Math.max(2, c.clientWidth), h = Math.max(2, c.clientHeight); const pr = Math.min(window.devicePixelRatio || 1, 2); if (c._w !== w || c._h !== h || c._pr !== pr) { r.setPixelRatio(pr); r.setSize(w, h, false); c._w = w; c._h = h; c._pr = pr; return true; } return false; };
-    const a = fit(this.rMon, this.dom.mon);
-    const w = this.dom.mon.clientWidth, h = this.dom.mon.clientHeight, pr = Math.min(window.devicePixelRatio || 1, 2);
-    if (a || this.rt.width !== Math.round(w * pr * 0.8)) { this.rt.setSize(Math.max(2, Math.round(w * pr * 0.8)), Math.max(2, Math.round(h * pr * 0.8))); this.postMat.uniforms.uRes.value.set(this.rt.width, this.rt.height); this.postMat.uniforms.uAspect.value = w / h; }
-    const ov = this.dom.ov; if (ov.width !== Math.round(w * pr) || ov.height !== Math.round(h * pr)) { ov.width = Math.round(w * pr); ov.height = Math.round(h * pr); }
-    fit(this.r3, this.dom.td);
-    this.camMon.userData.aspect = w / h; this.cam3.aspect = this.dom.td.clientWidth / this.dom.td.clientHeight; this.cam3.updateProjectionMatrix();
+  // ---------------------------------------------------------------- layout
+  size() {
+    const el = this.dom.stage, W = Math.max(40, el.clientWidth), H = Math.max(40, el.clientHeight), q = this.quality;
+    if (this._W !== W || this._H !== H || this._q !== q) { this._W = W; this._H = H; this._q = q; this.r.setPixelRatio(q); this.r.setSize(W, H, false); const ov = this.dom.ov, pr = Math.min(window.devicePixelRatio || 1, 2); ov.width = Math.round(W * pr); ov.height = Math.round(H * pr); this.pr = pr; this._lay = ''; }
+    const key = [W, H, this.layout, this.main, this.showInset].join(); if (key === this._lay) return; this._lay = key;
+    const small = Math.min(W, H) < 480, other = this.main === 'flu' ? 'td' : 'flu', R = this.rects, full = { x: 0, y: 0, w: W, h: H };
+    if (this.layout === 'split' && W > 700) { const a = Math.floor(W / 2) - 2; R.flu = { x: 0, y: 0, w: a, h: H }; R.td = { x: a + 4, y: 0, w: W - a - 4, h: H }; this.inset = null; }
+    else { const iw = Math.round(small ? clamp(W * 0.32, 104, 150) : clamp(W * 0.27, 170, 300)), ih = Math.round(iw * (small ? 0.86 : 0.8)), m = small ? 8 : 14; R[this.main] = full; R[other] = { x: W - iw - m, y: H - ih - m, w: iw, h: ih }; this.inset = this.showInset ? R[other] : null; }
+    if (this.onLayout) this.onLayout();
   }
-  setMode(m) { this.mode = m; }
-  setLock(l) {
-    this.lock = l; this.controls.enabled = !l;
-    if (!l) { this.controls.target.copy(this.center); }
+  setMain(m) { this.main = m; this.layout = 'pip'; this.size(); }
+  setLayout(l) { this.layout = l; this.size(); }
+  swap() { this.setMain(this.main === 'flu' ? 'td' : 'flu'); }
+  // ---------------------------------------------------------------- free look in the 3D view: drag to turn, pinch or wheel to zoom
+  bindOrbit() {
+    const el = this.dom.grab, pts = new Map(); let pinch = 0, moved = 0;
+    const in3 = (e) => { const b = this.dom.stage.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top, r = this.rects.td; return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h && !(this.inset === r); };
+    el.addEventListener('pointerdown', e => { if (this.off) return; pts.set(e.pointerId, [e.clientX, e.clientY]); moved = 0; try { el.setPointerCapture(e.pointerId); } catch { } this._drag3 = in3(e); if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); } });
+    el.addEventListener('pointermove', e => { const p = pts.get(e.pointerId); if (!p) return; const dx = e.clientX - p[0], dy = e.clientY - p[1]; p[0] = e.clientX; p[1] = e.clientY; moved += Math.abs(dx) + Math.abs(dy);
+      if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch > 10) this.zoom = clamp(this.zoom * d / pinch, 0.5, 5); pinch = d; return; }
+      if (this._drag3 && moved > 4) this.turn(dx, dy); });
+    const up = e => { if (pts.delete(e.pointerId) && moved < 6 && e.type === 'pointerup') this.pick(e); }; el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+    el.addEventListener('wheel', e => { if (this.off) return; e.preventDefault(); this.zoom = clamp(this.zoom * Math.exp(-e.deltaY * 0.0012), 0.5, 5); }, { passive: false });
   }
-  // where the table / magnification is
+  turn(dx, dy) { if (!this.free) { this.free = true; if (this.onFree) this.onFree(true); } const k = 0.0075, o = this.orbit, up = this.up; o.applyAxisAngle(up, -dx * k); const right = new THREE.Vector3().crossVectors(up, o).normalize(), a = clamp(-dy * k, -0.4, 0.4), t = o.clone().applyAxisAngle(right, a); if (Math.abs(t.dot(up)) < 0.985) o.copy(t); o.normalize(); }
+  follow() { this.free = false; if (this.onFree) this.onFree(false); }
+  pick(e) { const b = this.dom.stage.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top, r = this.rects.td; if (this.inset === r || x < r.x || x > r.x + r.w) return; this.raycaster.setFromCamera({ x: (x - r.x) / r.w * 2 - 1, y: -((y - r.y) / r.h) * 2 + 1 }, this.cam3); this.W.reg.setMode('anat'); const objs = []; for (const id in this.dev.parts) for (const o of this.dev.parts[id]) if (o.visible) objs.push(o); for (const o of objs) if (o.geometry && !o.isInstancedMesh) { o.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 5000); } const hit = this.raycaster.intersectObjects(objs, false)[0]; if (this.onPick) this.onPick(hit ? hit.object.userData.part : null, x, y); }
+  // ---------------------------------------------------------------- where the table is
   updateTarget(snap = false) {
-    const S = this.sim, lm = S.lm, path = S.path, F = this.F, d = S.dev;
-    const ph = S.phase;
-    const root = F.n.clone().multiplyScalar(ph >= 5 ? 16 : 8);   // once the valve is being deployed, centre on the 48 mm frame rather than the annulus
-    let c, fov, rootMode;
-    const nearRoot = d.s > lm.ann - 85;
-    if (ph >= 4 && ph <= 7 || (ph === 8 && nearRoot) || (ph === 9 && !S.flags.wireRemoved) || S.finished) { c = root; fov = 40; rootMode = true; }
-    else if (ph === 9) { c = path.pos(lm.plaque, new THREE.Vector3()); fov = 85; rootMode = false; }
-    else { c = path.pos(clamp(d.s - 10, 0, path.length), new THREE.Vector3()); fov = d.s < lm.bif + 60 ? 70 : d.s < lm.descTop ? 105 : 92; rootMode = false; if (ph === 1 && d.s < lm.cfa + 50) { fov = 60; } }
-    fov /= this.zoom;
-    this.centerT.copy(c); this.fovT = fov; this.upT.copy(rootMode ? F.n : new THREE.Vector3(0, 1, 0)); this.rootMode = rootMode;
-    if (snap) { this.center.copy(c); this.fov = fov; this.up.copy(this.upT); }
+    const S = this.sim, lm = S.lm, path = S.path, F = this.F, d = S.dev, ph = S.phase, nearRoot = d.s > lm.ann - 85; let c, fov, root;
+    if (ph >= 4 && ph <= 7 || (ph === 8 && nearRoot) || (ph === 9 && !S.flags.wireRemoved) || S.finished) { const tabs = ph === 8 && !S.chk.tabs && !S.flags.tabsUnchecked; c = F.n.clone().multiplyScalar(tabs ? 34 : ph >= 5 ? 13 : 7); fov = tabs ? 27 : ph >= 5 && ph <= 7 ? 38 : 42; root = true; }
+    else if (ph === 9) { c = path.pos(lm.plaque); fov = 80; root = false; }
+    else { c = path.pos(clamp(d.s - 14, 0, path.length)); fov = d.s < lm.bif + 60 ? 66 : d.s < lm.descTop ? 84 : 86; root = false; if (ph === 1 && d.s < lm.cfa + 50) fov = 62; if (ph === 2) { const n = smooth(60, 14, Math.abs(d.s - lm.check)); fov = lerp(60, 30, n); c = path.pos(clamp(d.s - lerp(24, 25, n), 0, path.length)); } if (ph === 3) { const k = smooth(lm.check, lm.archStart + 60, d.s); c.lerp(new THREE.Vector3(-14, 86, -24), 0.8 * k); fov = lerp(74, 94, k); } }
+    this.centerT.copy(c); this.fovT = fov / this.zoom; this.upT.copy(root ? F.n : _Y); this.rootMode = root; if (snap) { this.center.copy(c); this.fov = this.fovT; this.up.copy(this.upT); }
   }
   frameUpdate(dt) {
-    this.sizeAll(); this.updateTarget();
-    const k = clamp(dt * 3.5, 0, 1);
-    this.center.lerp(this.centerT, k); this.fov = lerp(this.fov, this.fovT, k); this.up.lerp(this.upT, clamp(dt * 4, 0, 1)).normalize();
-    const S = this.sim, c = S.carm;
-    const b = beamDir(c.lao, c.cra);
-    const aspect = this.camMon.userData.aspect || 1;
-    const cm = this.camMon; cm.left = -this.fov * aspect; cm.right = this.fov * aspect; cm.top = this.fov; cm.bottom = -this.fov; cm.updateProjectionMatrix();
-    cm.up.copy(this.up); if (Math.abs(this.up.dot(b)) > 0.98) cm.up.set(0, 0, 1);
-    cm.position.copy(this.center).addScaledVector(b, 700); cm.lookAt(this.center); cm.updateMatrixWorld(true);
-    // native cusps are crushed against the root wall as the inflow lattice opens: fade them with the expansion at the annulus
-    { const e = this.dev.eAt ? this.dev.eAt(8) : 0; const op = 0.62 * (1 - 0.85 * e); for (const k in this.W.cuspMeshes) { const m = this.W.cuspMeshes[k].userData.matAnat; if (m) { m.opacity = op; m.transparent = true; m.depthWrite = false; } } }
-    // root bounce
-    this.W.rootGroup.position.copy(this.F.n).multiplyScalar(S.rootDelta || 0);
-    // contrast uniforms
-    this.updateContrast();
-    // 3D panel camera
-    const dist = this.fov / Math.tan(this.cam3.fov * D2R / 2) * (this.rootMode ? 0.95 : 1.15);
-    if (this.lock) { this.cam3.up.copy(cm.up); this.cam3.position.copy(this.center).addScaledVector(b, dist); this.cam3.lookAt(this.center); this.controls.target.copy(this.center); }
-    else { const delta = this.center.clone().sub(this.controls.target); this.cam3.position.add(delta); this.controls.target.copy(this.center); this.controls.update(); }
+    this.size(); this.updateTarget(); const k = clamp(dt * 3.5, 0, 1); this.center.lerp(this.centerT, k); this.fov = lerp(this.fov, this.fovT, clamp(dt * 6, 0, 1)); this.up.lerp(this.upT, clamp(dt * 4, 0, 1)).normalize();
+    const S = this.sim, b = beamDir(S.carm.lao, S.carm.cra), f = this.rects.flu, t = this.rects.td, cm = this.camF, asp = f.w / f.h, fv = asp < 1 ? this.fov / Math.max(asp, 0.72) : this.fov;
+    this.fovF = fv; cm.left = -fv * asp; cm.right = fv * asp; cm.top = fv; cm.bottom = -fv; cm.updateProjectionMatrix(); cm.up.copy(this.up); if (Math.abs(this.up.dot(b)) > 0.98) cm.up.set(0, 0, 1); cm.position.copy(this.center).addScaledVector(b, 700); cm.lookAt(this.center); cm.updateMatrixWorld(true);
+    U.beat.value.copy(this.F.n).multiplyScalar(S.rootDelta || 0); this.W.rootGroup.position.copy(U.beat.value); this.contrast();
+    { const inRoot = S.phase >= 5, e = inRoot && this.dev.eAt ? Math.max(0, (this.dev.eAt(6) + this.dev.eAt(14)) / 2) : (S.phase === 4 && S.sysZ() > -26 ? 0.28 : 0); this.W.setCusps(clamp(e, 0, 1)); }
+    const c3 = this.cam3, a3 = t.w / t.h; c3.aspect = a3; c3.updateProjectionMatrix(); const f3 = (a3 < 1 ? this.fov / Math.max(a3, 0.72) : this.fov) * 1.04, dist = f3 / Math.tan(c3.fov * D2R / 2);
+    if (!this.free) this.orbit.copy(b); c3.up.copy(this.up); if (Math.abs(this.up.dot(this.orbit)) > 0.99) c3.up.set(0, 0, 1); c3.position.copy(this.center).addScaledVector(this.orbit, dist); c3.lookAt(this.center); c3.updateMatrixWorld(true);
+    const L = this.W.lights; if (L) { const right = new THREE.Vector3().crossVectors(c3.up, this.orbit).normalize(); L.key.position.copy(this.center).addScaledVector(this.orbit, 420).addScaledVector(c3.up, 330).addScaledVector(right, 240); L.fill.position.copy(this.center).addScaledVector(this.orbit, 300).addScaledVector(right, -380).addScaledVector(c3.up, -60); L.rim.position.copy(this.center).addScaledVector(this.orbit, -380).addScaledVector(c3.up, 260); for (const n of ['key', 'fill', 'rim']) { L[n].target.position.copy(this.center); L[n].target.updateMatrixWorld(); } }
   }
-  updateContrast() {
-    const S = this.sim, U = lumenUniforms;
-    const set = (n, front, str) => { if (U[n]) { U[n].uFront.value = front; U[n].uStrength.value = str; } };
-    for (const n in U) set(n, -1, 0);
-    const prof = q => { const x = q.t / q.dur; return { front: clamp(q.t / 1.1, 0, 1.4), str: smooth(0, 0.08, x) * (1 - smooth(0.55, 1, x)) }; };
-    const r = S.contrast.root; if (r) { const p = prof(r); set('root', p.front * 1.0, 0.5 * p.str); set('asc', p.front * 1.0 - 0.25, 0.42 * p.str); }
-    const cj = S.contrast.cor; if (cj) { const p = prof(cj); const a = 0.85 * cj.amt; set('rca', p.front * 1.0 - 0.3, a * p.str); set('lad', p.front - 0.3, a * p.str); set('lcx', p.front - 0.3, a * p.str); }
-    const lvq = S.contrast.lv; if (lvq) { const p = prof(lvq); set('lv', p.front * 1.0 - 0.45, 0.42 * lvq.amt * p.str); }
-    const pj = S.contrast.pvlJet; if (pj) { const p = prof(pj); set('jet', p.front + 0.1, 0.9 * pj.amt * p.str); }
-    const il = S.contrast.iliac; if (il) { const p = prof(il); set('iliac', p.front * 1.0, 0.5 * p.str); set('iliacL', p.front, 0.4 * p.str); }
+  contrast() { // where the bolus is, how dense it still is
+    const C = this.sim.contrast, set = this.W.setPool, bolus = (q, speed = 1) => { const x = q.t / q.dur; return { f: clamp(q.t * speed, 0, 1.5), a: smooth(0, 0.06, x) * (1 - smooth(0.5, 1, x)) }; };
+    const r = C.root, r0 = r && bolus(r, 1.5); set('root', r ? r0.f + 0.1 : -1, r ? 0.034 * r0.a : 0, r ? 0.5 * r0.a : 0); set('asc', r ? (r.t - 0.3) * 0.75 : -1, r ? 0.034 * r0.a : 0, r ? 0.5 * r0.a : 0, 0.55);
+    const c = C.cor, c0 = c && bolus(c); for (const n of ['rca', 'lad', 'lcx']) set(n, c ? (c.t - (n === 'rca' ? 0.35 : n === 'lad' ? 0.4 : 0.55)) * (0.35 + 0.55 * c.amt) : -1, c ? 0.21 * c0.a * (0.35 + 0.65 * c.amt) : 0, c ? 0.75 * c0.a * c.amt : 0);
+    const l = C.lv, l0 = l && bolus(l); set('lv', l ? (l.t - 0.5) * 0.7 : -1, l ? 0.017 * l0.a * l.amt : 0, l ? 0.35 * l0.a * l.amt : 0); const j = C.pvlJet, j0 = j && bolus(j, 1.4); set('jet', j ? j0.f : -1, j ? 0.10 * j0.a * j.amt : 0, j ? 0.9 * j0.a * j.amt : 0);
+    const i = C.iliac, i0 = i && bolus(i); set('iliac', i ? i.t * 0.8 : -1, i ? 0.085 * i0.a : 0, i ? 0.5 * i0.a : 0); set('iliacL', i ? i.t * 0.8 - 0.22 : -1, i ? 0.05 * i0.a : 0, i ? 0.35 * i0.a : 0);
   }
-  hover(e, click = false) {
-    const r = this.dom.td.getBoundingClientRect(); const x = ((e.clientX - r.left) / r.width) * 2 - 1, y = -((e.clientY - r.top) / r.height) * 2 + 1;
-    this.raycaster.setFromCamera({ x, y }, this.cam3);
-    this.W.reg.setMode('anat');
-    const objs = []; for (const id in this.dev.parts) for (const o of this.dev.parts[id]) if (o.visible) objs.push(o);
-    const hits = this.raycaster.intersectObjects(objs, false);
-    const id = hits.length ? (hits[0].object.userData.part) : null;
-    this.hoverPart = id; this.dev.setHighlight(id || this.legendPart || null);
-    if (this.onHover) this.onHover(id, click);
+  // ---------------------------------------------------------------- drawing
+  vp(rect) { const H = this._H; this.r.setScissorTest(true); this.r.setViewport(rect.x, H - rect.y - rect.h, rect.w, rect.h); this.r.setScissor(rect.x, H - rect.y - rect.h, rect.w, rect.h); }
+  drawFluoro(rect, t, inset) {
+    const r = this.r, q = this.quality * (inset ? 1 : 0.92), w = Math.max(8, Math.round(rect.w * q)), h = Math.max(8, Math.round(rect.h * q)), lw = Math.max(4, w >> 3), lh = Math.max(4, h >> 3);
+    if (this.rt.width !== w || this.rt.height !== h) { this.rt.setSize(w, h); this.rtV.setSize(w, h); this.rtLow.setSize(lw, lh); } this.W.scene.environment = null; this.W.scene.background = null;
+    r.setScissorTest(false); r.setClearColor(0x000000, 1); r.setRenderTarget(this.rtV); r.clear(); this.W.reg.setMode('vol'); r.render(this.W.scene, this.camF);        // thickness of everything soft or bony
+    this.pCopy.u.uPx.value.set(1 / w, 1 / h); r.setRenderTarget(this.rt); r.clear(); r.render(this.pCopy.s, this.qcam); this.W.reg.setMode('thin'); r.render(this.W.scene, this.camF);                          // plus wires, frame, markers and calcium, antialiased
+    this.pLow.u.uPx.value.set(1 / w, 1 / h); r.setRenderTarget(this.rtLow); r.render(this.pLow.s, this.qcam); r.setRenderTarget(this.rtExp); r.render(this.pExp.s, this.qcam); r.setRenderTarget(null);
+    const u = this.pOut.u; u.uPx.value.set(1 / w, 1 / h); u.uLow.value.set(1 / lw, 1 / lh); u.uT.value = t; u.uAspect.value = rect.w / rect.h; u.uNoise.value = inset ? 0.6 : 1; u.uCorner.value = inset ? 0.06 : 0.03; this.vp(rect); r.render(this.pOut.s, this.qcam);
   }
+  draw3D(rect) { const r = this.r; this.W.reg.setMode('anat'); this.W.scene.environment = this.env; this.vp(rect); r.clearDepth(); r.render(this.pBg.s, this.qcam); r.clearDepth(); r.render(this.W.scene, this.cam3); }
   render(dt, t) {
-    this.frameUpdate(dt);
-    const S = this.sim, reg = this.W.reg, scene = this.W.scene;
-    // --- monitor ---
-    wallClip.normal.copy(this.camMon.getWorldDirection(new THREE.Vector3())); wallClip.constant = -wallClip.normal.dot(this.center);
-    if (this.mode === 'fluoro') {
-      reg.setMode('flu'); scene.background = null; scene.environment = null;
-      this.rMon.setRenderTarget(this.rt); this.rMon.setClearColor(0x000000, 1); this.rMon.clear(); this.rMon.render(scene, this.camMon);
-      this.rMon.setRenderTarget(null);
-      this.postMat.uniforms.uTime.value = t; this.postMat.uniforms.uFail.value = S.fx ? 1 : 0;
-      this.rMon.render(this.postScene, this.postCam);
-    } else {
-      reg.setMode('anat'); reg.setCutaway(this.cutaway); scene.environment = this.envMon;
-      scene.background = new THREE.Color(0x0b1220); this.rMon.setClearColor(0x0b1220, 1); this.rMon.render(scene, this.camMon);
-    }
-    // --- 3D panel ---
-    reg.setMode('anat'); reg.setCutaway(this.cutaway); scene.background = null; scene.environment = this.env3;
-    const v3 = new THREE.Vector3(); this.cam3.getWorldDirection(v3); wallClip.normal.copy(v3); wallClip.constant = -v3.dot(this.center);
-    this.r3.render(scene, this.cam3);
-    scene.background = null; scene.environment = null;
+    this.frameUpdate(dt); const r = this.r; r.setRenderTarget(null); r.setScissorTest(false); if (this.layout === 'split') { r.setClearColor(0x05080e, 1); r.clear(); } const order = this.layout === 'split' ? ['flu', 'td'] : [this.main, this.main === 'flu' ? 'td' : 'flu'];
+    for (const v of order) { const ins = this.layout !== 'split' && v !== this.main; if (ins && !this.showInset) continue; const rc = this.rects[v]; if (v === 'flu') this.drawFluoro(rc, t, ins); else this.draw3D(rc); } r.setScissorTest(false);
     this.drawOverlay(t);
   }
-  proj(p, out = new THREE.Vector3()) {
-    out.copy(p).project(this.camMon); const w = this.dom.ov.width, h = this.dom.ov.height; return out.set((out.x * 0.5 + 0.5) * w, (-out.y * 0.5 + 0.5) * h, out.z);
-  }
+  proj(p, view = 'flu', out = new THREE.Vector3()) { const R = this.rects[view]; out.copy(p).project(view === 'flu' ? this.camF : this.cam3); return out.set(R.x + (out.x * 0.5 + 0.5) * R.w, R.y + (-out.y * 0.5 + 0.5) * R.h, out.z); }
   drawOverlay(t) {
-    const S = this.sim, F = this.F, ctx = this.ctx, w = this.dom.ov.width, h = this.dom.ov.height, pr = Math.min(window.devicePixelRatio || 1, 2);
-    ctx.clearRect(0, 0, w, h);
-    const px = v => v * pr * (w / pr > 700 ? 1 : 0.9);
-    const O = this.overlay, vi = S.viewInfo(), d = S.dev, rd = new THREE.Vector3().copy(F.n).multiplyScalar(S.rootDelta || 0);
-    ctx.font = `${px(12)}px ui-monospace, Menlo, Consolas, monospace`; ctx.textBaseline = 'top';
-    const fluo = this.mode === 'fluoro';
-    const placed = this.labelRects = []; // label boxes of this frame: later labels are nudged so none overlap
-    const txt = (s, x, y, col = '#d7e3f4', align = 'left') => {
-      const m = ctx.measureText(s).width, hh = px(16); let xx = align === 'right' ? x - m : x; xx = Math.max(px(3) + 3, Math.min(xx, w - m - px(3) - 3));
-      let yy = y; const hit = (yv) => placed.some(r => xx - 3 < r.x + r.w && xx - 3 + m + 6 > r.x && yv - 2 < r.y + r.h && yv - 2 + hh > r.y);
-      for (let k = 0; k < 8 && hit(yy); k++) yy += hh + px(1);
-      if (hit(yy) || yy + hh > h) { yy = y; for (let k = 0; k < 8 && hit(yy); k++) yy -= hh + px(1); }
-      placed.push({ x: xx - 3, y: yy - 2, w: m + 6, h: hh, s });
-      ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(xx - 3, yy - 2, m + 6, hh); ctx.fillStyle = col; ctx.fillText(s, xx, yy); };
-    const inRoot = this.rootMode;
-    // guides in the root
-    if (S.phase >= 4 && (O.guides || O.labels)) {
-      if (O.guides) {
-        const ring = []; for (let i = 0; i <= 72; i++) ring.push(this.proj(F.pt(i / 72 * 360, R_ANN, 0).add(rd)));
-        ctx.strokeStyle = vi.edgeOn ? 'rgba(255,238,88,0.9)' : 'rgba(255,238,88,0.55)'; ctx.lineWidth = px(1.2); ctx.setLineDash([px(5), px(4)]); ctx.beginPath(); ring.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.stroke(); ctx.setLineDash([]);
-      }
-      const col = { NCC: '#ffb300', RCC: '#43c466', LCC: '#b07cff' };
-      for (const k of ['NCC', 'RCC', 'LCC']) { const p = this.proj(F.pt(F.cuspAz[k], R_ANN, 0).add(rd)); if (O.guides) { ctx.fillStyle = col[k]; ctx.beginPath(); ctx.arc(p.x, p.y, px(4.5), 0, 7); ctx.fill(); } if (O.labels) txt(k, p.x + px(7), p.y + px(2), col[k]); }
-      if (O.guides) { ctx.fillStyle = '#fff'; for (const k in F.commAz) { const p = this.proj(F.pt(F.commAz[k], R_ANN, 0).add(rd)); ctx.fillRect(p.x - px(1.5), p.y - px(5), px(3), px(10)); } }
-      // pigtail nadir marker
-    }
-    // labels for the anatomy (anatomy mode and labels on)
-    if (O.labels && S.phase >= 1) {
-      const lab = (s, p, col = '#9fb6d6') => { const q = this.proj(p); if (q.x > 0 && q.x < w && q.y > 0 && q.y < h) txt(s, q.x + px(6), q.y - px(7), col); };
-      if (inRoot) {
-        lab('LV', F.n.clone().multiplyScalar(-40).add(F.dir(100).multiplyScalar(18)));
-        lab('Membranous septum (under NCC)', F.pt(180, 12.6, -5).add(rd), '#d9ccff');
-        lab('Pigtail @ NCC nadir', this.P.pigtailTip.clone().add(rd), '#cfe3ff');
-        lab('Ascending aorta', F.n.clone().multiplyScalar(60), '#9fb6d6');
-        if (S.phase >= 4) { lab('RCA', F.pt(-60, 24, 12).add(rd), '#66d9a0'); lab('LCA', F.pt(60, 24, 13).add(rd), '#ff8fb0'); }
-      } else {
-        const sT = clamp(d.s, 0, S.path.length);
-        lab('FlexNav nosecone', this.dev.tipPos || S.path.pos(sT), '#ffffff');
-        if (S.phase <= 2) lab('Iliac plaque (Ca)', S.path.pos(S.lm.plaque), '#f3e9cf');
-        lab('Wire', S.path.pos(clamp(d.s + 40, 0, S.path.length)), '#d9e2ee');
-      }
-    }
-    // device-aware labels at the root
-    if (O.labels && inRoot && S.phase >= 4 && S.phase <= 8 && this.dev.vo) { const q = this.proj(this.dev.vo.clone().add(F.ex.clone().multiplyScalar(14))); txt('Inflow / Vision markers', q.x + px(6), q.y - px(4), '#ff7a8a'); }
-    // measurement readouts
-    if (O.measures) {
-      let y = px(8); const L = [];
-      if (S.phase >= 4 && S.phase <= 7) {
-        L.push(`Marker vs annulus: ${S.sysZ().toFixed(1)} mm`);
-        if (S.phase >= 5) {
-          const vd = PHd.depthVerdict(d.h); const nccTxt = `NCC inflow: ${d.h.toFixed(1)} mm below annulus - ${vd.text}`;
-          if (S.phase === 5 || vi.cuspOverlap) L.push(nccTxt);
-          if (vi.threeCusp && S.phase >= 6) L.push(`Left cusp inflow: ${(d.h - d.tilt).toFixed(1)} mm - ${PHd.depthVerdict(d.h - d.tilt).text}`);
-          L.push(`Root motion: +/-${Math.abs(S.v.bounceAmp || 0).toFixed(1)} mm   pacing: ${S.pacing}`);
-        }
-        L.push(`Post offset: ${S.alignErr().toFixed(0)} deg   centre: ${d.lat.toFixed(1)} mm`);
-      }
-      if (S.phase === 8) { L.push(`Nosecone offset: ${d.lat.toFixed(1)} mm   closed: ${(d.macro * 100).toFixed(0)}%`); const ms = S.macroState(); L.push(ms === 'locked' ? 'Withdraw the OPEN system to the descending aorta' : ms === 'ready' ? 'Descending aorta: close the nosecone (macro)' : ms === 'closed' ? 'Nosecone closed: withdraw out the iliac' : 'Nosecone: withdraw out'); }
-      L.forEach(s => { txt(s, px(8), y); y += px(18); });
-    }
-    // parallax meter + angles
-    if (O.parallax) {
-      const ok = vi.edgeOn; const x0 = w - px(8);
-      txt(`Parallax ${vi.err.toFixed(1)}°  ring open ${(vi.open * 100).toFixed(0)}%`, x0, px(8), ok ? '#7dff9a' : vi.err < 6 ? '#ffd24a' : '#ff8b7a', 'right');
-      if (S.phase >= 5 && S.phase <= 7) { const q = S.phase === 5 ? (vi.cuspOverlap ? 'cusp-overlap view OK' : 'not the cusp-overlap view') : (vi.threeCusp ? '3-cusp view OK' : vi.cuspOverlap ? 'still cusp overlap' : 'not the 3-cusp view'); txt(q, x0, px(26), (S.phase === 5 ? vi.cuspOverlap : vi.threeCusp) ? '#7dff9a' : '#c7d3e8', 'right'); }
-    }
-    if (O.angles) txt(`${fmtLao(S.carm.lao)} / ${fmtCra(S.carm.cra)}   ${this.rootMode ? 'root-up image' : 'patient-up image'}`, px(8), h - px(24));
-    // scale bar
-    { const mmPx = h / (2 * this.fov); const L = this.fov > 60 ? 50 : 10; ctx.strokeStyle = '#c7d3e8'; ctx.lineWidth = px(2); ctx.beginPath(); ctx.moveTo(w - px(12) - L * mmPx, h - px(14)); ctx.lineTo(w - px(12), h - px(14)); ctx.stroke(); txt(`${L} mm`, w - px(12), h - px(34), '#c7d3e8', 'right'); }
-    // marker pattern inset
-    if (O.inset && (S.phase === 2 || (S.phase >= 4 && S.phase <= 6))) this.drawInset(ctx, w, h, px);
-    // failure halo
-    if (S.fx) {
-      const p = this.proj(S.path.pos(clamp(S.fx.s, 0, S.path.length)).clone().add(S.fx.type === 'frameCatch' || S.fx.type === 'wireLost' ? new THREE.Vector3() : new THREE.Vector3()));
-      const pulse = 0.5 + 0.5 * Math.sin(t * 9); ctx.strokeStyle = `rgba(255,${120 + 80 * pulse | 0},60,0.95)`; ctx.lineWidth = px(3);
-      ctx.beginPath(); ctx.arc(p.x, p.y, px(30 + 10 * pulse), 0, 7); ctx.stroke();
-      ctx.font = `bold ${px(14)}px system-ui, sans-serif`; txt('FLUORO PROBLEM: ' + S.fx.fluoro, w / 2 - ctx.measureText('FLUORO PROBLEM: ' + S.fx.fluoro).width / 2, h * 0.82, '#ffb347');
+    const S = this.sim, x = this.ctx, O = this.overlay, pr = this.pr, F = this.F, d = S.dev, vi = S.viewInfo(), rd = U.beat.value; x.setTransform(pr, 0, 0, pr, 0, 0); x.clearRect(0, 0, this._W, this._H); this.labelRects = [];
+    const mainF = this.layout === 'split' || this.main === 'flu', main3 = this.layout === 'split' || this.main === 'td';
+    const clip = (R, fn) => { x.save(); x.beginPath(); x.rect(R.x, R.y, R.w, R.h); x.clip(); fn(); x.restore(); }; const line = (a, b) => { x.beginPath(); x.moveTo(a.x, a.y); x.lineTo(b.x, b.y); x.stroke(); };
+    const root = this.rootMode && S.phase >= 4;
+    if (mainF) clip(this.rects.flu, () => {
+      if (this.inset) { x.beginPath(); x.rect(0, 0, this._W, this._H); const i = this.inset; x.rect(i.x - 4, i.y - 4, i.w + 8, i.h + 8); x.clip('evenodd'); }
+      if (root && O.measures) this.drawDepth(x, vi, rd); if (root && O.guides && S.phase <= 8) this.drawAnnulus(x, vi, rd, line); if (S.phase === 2 && O.guides) this.drawLevel(x, line);
+      this.reserved = this.labelRects.length; if (O.labels) this.callouts(x, 'flu', this.labelsF(vi, rd)); this.reserved = 0; this.drawScale(x);
+    });
+    if (main3) clip(this.rects.td, () => { if (O.labels) this.callouts(x, 'td', this.labels3(rd)); });
+    if (S.fx) { const p = this.proj(S.path.pos(clamp(S.fx.s, 0, S.path.length)), mainF ? 'flu' : 'td'), k = 0.5 + 0.5 * Math.sin(t * 8); x.strokeStyle = `rgba(255,${130 + 70 * k | 0},70,0.95)`; x.lineWidth = 3; x.beginPath(); x.arc(p.x, p.y, 26 + 9 * k, 0, 7); x.stroke(); }
+  }
+  // annulus ring, cusp nadirs and the 3 mm target line
+  drawAnnulus(x, vi, rd, line) {
+    const F = this.F, S = this.sim, ring = []; for (let i = 0; i <= 72; i++) ring.push(this.proj(F.pt(i * 5, R_ANN, 0).add(rd))); x.setLineDash([]); x.strokeStyle = vi.edgeOn ? 'rgba(255,225,77,0.95)' : 'rgba(255,225,77,0.6)'; x.lineWidth = 1.5; x.beginPath(); ring.forEach((p, i) => (i ? x.lineTo(p.x, p.y) : x.moveTo(p.x, p.y))); x.stroke();
+    const col = { NCC: '#ffb84d', RCC: '#5bd67c', LCC: '#c19bff' }; for (const k in col) { const p = this.proj(F.pt(F.cuspAz[k], R_ANN, 0).add(rd)); x.fillStyle = col[k]; x.beginPath(); x.arc(p.x, p.y, 4, 0, 7); x.fill(); }
+    if (S.phase >= 5 && S.phase <= 7 && vi.edgeLoose) { const a = this.proj(F.pt(180, 20, -3).add(rd)), b = this.proj(F.pt(0, 20, -3).add(rd)), c = this.proj(F.pt(60, 20, -3).add(rd)), e = this.proj(F.pt(240, 20, -3).add(rd)); const far = Math.abs(a.x - b.x) > Math.abs(c.x - e.x) ? [a, b] : [c, e]; x.strokeStyle = 'rgba(92,226,150,0.9)'; x.setLineDash([6, 5]); x.lineWidth = 1.4; line(far[0], far[1]); x.setLineDash([]); if (this.overlay.labels && this._W > 520) { const l = far[0].x < far[1].x ? far[0] : far[1]; let y = l.y; for (const b of this.labelRects) if (b.y < y + 12 && b.y + b.h > y - 12 && b.x < l.x) y = b.y + b.h + 12; this.tag(x, '3 mm target', l.x - 4, y, '#8ff0b6', 'right'); } }
+  }
+  drawLevel(x, line) { const S = this.sim, p = this.proj(S.path.pos(S.lm.level)), R = this.rects.flu; x.strokeStyle = 'rgba(255,225,77,0.85)'; x.setLineDash([7, 6]); x.lineWidth = 1.4; line({ x: R.x + 12, y: p.y }, { x: R.x + R.w - 12, y: p.y }); x.setLineDash([]); if (p.y > R.y + 60 && p.y < R.y + R.h - 20) this.tag(x, 'level of the annulus', R.x + 14, p.y - 12, '#ffe98a', 'left'); }
+  // calipers on the image: how deep the inflow edge sits below the annulus on the side this view shows
+  drawDepth(x, vi, rd) {
+    const S = this.sim, d = S.dev, F = this.F; if (S.phase < 5 || S.phase > 8 || d.f < 0.06 || !vi.edgeLoose || (S.phase === 8 && !d.released)) return; const sides = vi.threeCusp ? [['LCC', d.h - d.tilt]] : vi.cuspOverlap ? [['NCC', d.h]] : []; if (S.phase === 8 && !this.rootMode) return;
+    for (const [k, h] of sides) { const lo = k === 'NCC' ? 3 : 2.5;
+      const az = F.cuspAz[k], a = this.proj(F.pt(az, R_ANN, 0).add(rd)), b = this.proj(F.pt(az, R_ANN, -h).add(rd)), c = this.proj(F.n.clone().multiplyScalar(-h / 2).add(rd)), dirx = a.x < c.x ? -1 : 1, off = 15 * dirx, col = d.f < 0.62 ? '#f0f4fa' : h >= lo - 0.05 && h <= 4.55 ? '#6ff0a4' : h >= lo - 0.8 && h <= 5.2 ? '#ffd35c' : '#ff8d7d';
+      x.strokeStyle = col; x.lineWidth = 2; const xx = a.x + off; x.beginPath(); x.moveTo(xx - 6, a.y); x.lineTo(xx + 6, a.y); x.moveTo(xx - 6, b.y); x.lineTo(xx + 6, b.y); x.moveTo(xx, a.y); x.lineTo(xx, b.y); x.stroke(); this.tag(x, `${h.toFixed(1)} mm`, xx + 10 * dirx, (a.y + b.y) / 2, col, dirx < 0 ? 'right' : 'left', 15, true);
     }
   }
-  drawInset(ctx, w, h, px) {
-    const S = this.sim, F = this.F, R = px(50), cx = w - R - px(10), cy = h - R - px(46);
-    ctx.save(); ctx.fillStyle = 'rgba(5,10,18,0.78)'; ctx.strokeStyle = 'rgba(160,180,210,0.5)'; ctx.lineWidth = px(1);
-    ctx.beginPath(); ctx.roundRect(cx - R - px(6), cy - R - px(18), 2 * R + px(12), 2 * R + px(24), px(6)); ctx.fill(); ctx.stroke();
-    ctx.font = `${px(10)}px system-ui, sans-serif`; ctx.fillStyle = '#9fb6d6'; ctx.textBaseline = 'top';
-    if (S.phase === 2) {
-      ctx.fillText('CT view: arch', cx - R, cy - R - px(15));
-      ctx.strokeStyle = '#3d5a80'; ctx.beginPath(); ctx.arc(cx, cy, R * 0.85, 0, 7); ctx.stroke();
-      ctx.fillStyle = '#88a'; ctx.fillText('OUTER', cx - px(14), cy - R * 0.85 - px(2)); ctx.fillText('INNER', cx - px(14), cy + R * 0.85 - px(8));
-      ctx.strokeStyle = 'rgba(125,255,154,0.5)'; ctx.beginPath(); ctx.arc(cx, cy, R * 0.85, Math.PI / 2 - 0.26, Math.PI / 2 + 0.26); ctx.stroke();
-      for (let k = 0; k < 3; k++) { const a = (S.dev.roll + 180 + k * 120) * D2R; const x = cx + Math.sin(a) * R * 0.85, y = cy - Math.cos(a) * R * 0.85; ctx.fillStyle = '#ff3b52'; ctx.beginPath(); ctx.arc(x, y, px(5), 0, 7); ctx.fill(); }
-    } else {
-      ctx.fillText('Plan view (from aorta)', cx - R, cy - R - px(15));
-      const col = { NCC: '#ffb300', RCC: '#43c466', LCC: '#b07cff' };
-      for (const k of ['NCC', 'RCC', 'LCC']) { const a = F.cuspAz[k] * D2R; ctx.strokeStyle = col[k]; ctx.lineWidth = px(5); ctx.beginPath(); ctx.arc(cx, cy, R * 0.85, -(a + 1.0), -(a - 1.0)); ctx.stroke(); ctx.fillStyle = col[k]; ctx.fillText(k, cx + Math.cos(a) * R * 1.0 - px(8), cy - Math.sin(a) * R * 1.0 - px(4)); }
-      ctx.fillStyle = '#fff'; for (const k in F.commAz) { const a = F.commAz[k] * D2R; ctx.beginPath(); ctx.arc(cx + Math.cos(a) * R * 0.85, cy - Math.sin(a) * R * 0.85, px(2.5), 0, 7); ctx.fill(); }
-      const roll = S.dev.roll + S.dev.drift;
-      for (let k = 0; k < 3; k++) { const a = (roll + k * 120) * D2R; ctx.fillStyle = '#ff3b52'; ctx.beginPath(); ctx.arc(cx + Math.cos(a) * R * 0.62, cy - Math.sin(a) * R * 0.62, px(4.5), 0, 7); ctx.fill(); ctx.strokeStyle = '#fff176'; ctx.lineWidth = px(1.5); ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * R * 0.62, cy - Math.sin(a) * R * 0.62); ctx.lineTo(cx + Math.cos(a) * R * 0.85, cy - Math.sin(a) * R * 0.85); ctx.stroke(); }
+  drawScale(x) { const R = this.rects.flu, mm = R.h / (2 * this.fovF), L = this.fovF > 55 ? 50 : 10, w = L * mm, X = R.x + 14, Y = R.y + R.h - 14; x.strokeStyle = 'rgba(214,226,243,0.75)'; x.lineWidth = 2; x.beginPath(); x.moveTo(X, Y - 4); x.lineTo(X, Y); x.lineTo(X + w, Y); x.lineTo(X + w, Y - 4); x.stroke(); x.font = FONT(11); x.fillStyle = 'rgba(214,226,243,0.85)'; x.textBaseline = 'bottom'; x.textAlign = 'left'; x.fillText(`${L} mm`, X + w + 7, Y + 3); }
+  tag(x, s, px, py, col, align = 'left', size = 12, bold = false) { x.font = (bold ? '700 ' : '600 ') + FONT(size); x.textBaseline = 'middle'; const w = x.measureText(s).width, h = size + 8, X = align === 'right' ? px - w - 12 : px; x.fillStyle = 'rgba(6,10,16,0.72)'; round(x, X, py - h / 2, w + 12, h, 6); x.fill(); x.fillStyle = col; x.textAlign = 'left'; x.fillText(s, X + 6, py + 0.5); this.labelRects.push({ x: X, y: py - h / 2, w: w + 12, h, s }); }
+  labelsF(vi, rd) {
+    const S = this.sim, F = this.F, d = S.dev, L = [], p = (q) => q.clone().add(rd), P = this.P; const small = this._W < 520;
+    if (S.phase <= 3) { L.push(['Nosecone', this.dev.tipPos, 2]); if (S.phase === 1) L.push(['Calcified bend', S.path.pos(S.lm.plaque), 3]); if (S.phase === 2) L.push(['Vision markers', mid(this.dev.vision), 3]); if (S.phase >= 2 && !small) L.push(['Pigtail', P.pigtail.pos(P.pigtail.nearest(this.center)), 0]); if (S.wire.s > d.s + 10 && S.phase === 1 && !small) L.push(['Stiff wire', S.path.pos(d.s + 34), 0]); }
+    else if (this.rootMode) { if (S.phase === 4) { L.push(['Inner shaft marker', pos(this.dev.innerMarker), 3]); if (!small) L.push(['Nosecone', this.dev.tipPos, 0]); } if (S.phase >= 5 && S.phase <= 8) if (!small || S.phase === 8) L.push(['Vision markers', mid(this.dev.vision), 1]); if (!small || S.phase === 4) L.push(['Pigtail in the NCC', p(P.pigtailTip), 1]); if (S.phase === 8 && !S.chk.tabs && d.released) DEV.tabAz.forEach((a, i) => { L.push([`Tab ${i + 1}`, this.dev.vp(49.6, this.dev.rollNow + a, new THREE.Vector3()), 5]); });
+      if (vi.edgeLoose) { L.push(['NCC', p(F.pt(180, R_ANN, 0)), 2]); if (!vi.cuspOverlap) { L.push(['LCC', p(F.pt(60, R_ANN, 0)), 2]); L.push(['RCC', p(F.pt(-60, R_ANN, 0)), 2]); } else L.push(['RCC + LCC', p(F.pt(0, R_ANN, 0)), 2]); } if (S.contrast.cor) { L.push(['RCA', p(P.coronaries.rca.pos(14)), 2]); L.push(['LCA', p(P.coronaries.lad.pos(12)), 2]); } if (!small && S.phase <= 5) L.push(['Pacing lead', P.lead.pos(P.lead.length - 26), 0]); }
+    return L;
+  }
+  labels3(rd) {
+    const S = this.sim, F = this.F, d = S.dev, P = this.P, L = [], p = (q) => q.clone().add(rd), dv = this.dev, small = this._W < 520;
+    if (S.phase <= 3) { L.push(['Nosecone', dv.tipPos, 2], ['Valve capsule', dv.cl.at(DEV.noseL + 38), 3]); if (S.phase === 1) L.push(['Calcified bend', S.path.pos(S.lm.plaque), 2]); if (S.phase === 3) L.push(['Left subclavian', new THREE.Vector3(20, 190, -34), 0], ['Brachiocephalic', new THREE.Vector3(-64, 196, 2), 0]); if (S.phase === 2) L.push(['Vision markers', mid(dv.vision), 4]); if (!small) L.push(['Stiff wire', S.path.pos(Math.min(d.s + 40, S.lm.ann + 40)), 0]); return L; }
+    if (!this.rootMode) { L.push(['Nosecone', dv.tipPos, 2]); if (S.phase === 8) L.push(['Valve capsule', dv.cl.at(dv.capEdgeNow + 20), 2]); return L; }
+    if (S.phase === 8 && !S.chk.tabs) { DEV.tabAz.forEach((a, i) => { const q = dv.vp(49.6, dv.rollNow + a, new THREE.Vector3()); L.push([`Tab ${i + 1}`, q, 5]); }); L.push(['Retainer', dv.cl.at(dv.capEdgeNow - 1), 4]); }
+    L.push(['Annulus', p(F.dir(-20).multiplyScalar(R_ANN + 0.3)), 3], ['Right coronary', p(P.coronaries.rca.pos(12)), 2], ['Left coronary', p(P.coronaries.lad.pos(10)), 2], ['Membranous septum', p(P.septum), small ? 0 : 1], ['Conduction bundle', p(P.his), 1], ['Pigtail', p(P.pigtailTip), 0]);
+    if (d.f > 0.25 || d.released) L.push(['NaviSeal cuff', dv.vp(5, dv.rollNow + 60, new THREE.Vector3()), 2], ['Commissure post', dv.vp(25.6, dv.rollNow, new THREE.Vector3()), 1], ['Vision marker', pos(dv.vision[0]), 1]); else L.push(['Nosecone', dv.tipPos, 1], ['Valve capsule', dv.cl.at(DEV.noseL + 34), 2]); return L;
+  }
+  // labels in the margins with a thin line to the part, spaced so they never overlap
+  callouts(x, view, list) {
+    const R = this.rects[view], cx = R.x + R.w / 2, top = R.y + (R.y < 10 ? this.safe.top : 8), ins = this.layout === 'split' ? null : this.inset, size = this._W < 520 ? 11 : 12.5, h = size + 8, col = { left: [], right: [] };
+    for (const [s, p3, pri] of list) { if (!p3) continue; const q = this.proj(p3, view, new THREE.Vector3()); if (q.x < R.x + 4 || q.x > R.x + R.w - 4 || q.y < R.y + 6 || q.y > R.y + R.h - 6 || q.z > 1) continue; if (ins && q.x > ins.x && q.y > ins.y) continue; col[q.x < cx ? 'left' : 'right'].push({ s, q, pri }); }
+    x.font = '600 ' + FONT(size);
+    for (const side of ['left', 'right']) {
+      const bottom = side === 'right' && ins ? ins.y - 10 : R.y + R.h - 92, room = Math.max(1, Math.floor((bottom - top) / (h + 5))); let A = col[side].sort((a, b) => b.pri - a.pri).slice(0, Math.min(room, this._W < 520 ? 3 : 7)).sort((a, b) => a.q.y - b.q.y); let y = top + h / 2;
+      for (const l of A) { l.y = Math.max(y, Math.min(l.q.y, bottom - h / 2)); y = l.y + h + 5; } let lim = bottom - h / 2; for (let i = A.length - 1; i >= 0; i--) { if (A[i].y > lim) A[i].y = lim; lim = A[i].y - h - 5; }
+      const busy = this.labelRects.slice(0, this.reserved || 0); for (let i = A.length - 1; i >= 0; i--) { const l = A[i], w = x.measureText(l.s).width + 14, X = side === 'left' ? R.x + 10 : R.x + R.w - 10 - w; if (i < A.length - 1) l.y = Math.min(l.y, A[i + 1].y - h - 4); for (let k = 0; k < 3; k++) for (const b of busy) if (X < b.x + b.w + 3 && X + w > b.x - 3 && l.y - h / 2 < b.y + b.h + 2 && l.y + h / 2 > b.y - 2) l.y = b.y - h / 2 - 4; }
+      for (const l of A) { const w = x.measureText(l.s).width + 14, X = side === 'left' ? R.x + 10 : R.x + R.w - 10 - w, ax = side === 'left' ? X + w : X; x.strokeStyle = 'rgba(214,226,243,0.5)'; x.lineWidth = 1; x.beginPath(); x.moveTo(ax, l.y); const kx = lerp(ax, l.q.x, 0.35); x.lineTo(kx, l.y); x.lineTo(l.q.x, l.q.y); x.stroke(); x.fillStyle = '#eaf2ff'; x.beginPath(); x.arc(l.q.x, l.q.y, 2.4, 0, 7); x.fill();
+        x.fillStyle = 'rgba(8,13,21,0.78)'; round(x, X, l.y - h / 2, w, h, 6); x.fill(); x.fillStyle = '#e9f1fd'; x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillText(l.s, X + 7, l.y + 0.5); this.labelRects.push({ x: X, y: l.y - h / 2, w, h, s: l.s }); }
     }
-    ctx.restore();
   }
 }
+const _Y = new THREE.Vector3(0, 1, 0), FONT = (s) => `${s}px Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+const pos = (m) => new THREE.Vector3().setFromMatrixPosition(m.matrix), mid = (a) => a.reduce((s, m) => s.add(pos(m)), new THREE.Vector3()).multiplyScalar(1 / a.length);
+function round(x, X, Y, w, h, r) { x.beginPath(); if (x.roundRect) x.roundRect(X, Y, w, h, r); else x.rect(X, Y, w, h); }
+export { PARTS };

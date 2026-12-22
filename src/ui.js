@@ -1,403 +1,198 @@
-import { fmtLao, fmtCra, clamp, wrap60 } from './util.js';
-import { PHASES, COACH } from './sim.js';
+// Interface. Guided mode shows one instruction and only the controls that instruction needs. "On my own" shows every control in five tabs and gives no hints.
+import { fmtLao, fmtCra, clamp, R2D, D2R } from './util.js';
+import { PHASES, NCC_MIN, LCC_MIN, DEPTH_MAX } from './sim.js';
+import { guide, doAction, Demo, VIEWS } from './guide.js';
 import { PARTS } from './device.js';
-import * as PH from './physics.js';
 import { OVERLAYS, saveOverlays } from './overlays.js';
+import * as PH from './physics.js';
 
-const $ = s => document.querySelector(s);
-const el = (tag, attrs = {}, html = '') => { const e = document.createElement(tag); for (const k in attrs) { if (k === 'class') e.className = attrs[k]; else e.setAttribute(k, attrs[k]); } e.innerHTML = html; return e; };
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const el = (tag, cls = '', html = '') => { const e = document.createElement(tag); if (cls) e.className = cls; e.innerHTML = html; return e; };
+export const store = { get(k, d) { try { const v = localStorage.getItem('tavi-' + k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { localStorage.setItem('tavi-' + k, JSON.stringify(v)); } catch { /* private window */ } } };
+const set = (node, prop, v) => { const c = node._c || (node._c = {}); if (c[prop] !== v) { c[prop] = v; if (prop === 'text') node.textContent = v; else if (prop === 'html') node.innerHTML = v; else if (prop === 'cls') node.className = v; else if (prop === 'dis') node.disabled = v; else if (prop === 'hid') node.hidden = v; else if (prop[0] === '$') node.style.setProperty(prop.slice(1), v); else node.setAttribute(prop, v); } };
+const tog = (node, cls, on) => { const k = '.' + cls, c = node._c || (node._c = {}); if (c[k] !== !!on) { c[k] = !!on; node.classList.toggle(cls, !!on); } };
+const deg = (v) => `${Math.abs(Math.round(v))}°`;
 
 export class UI {
-  constructor(sim, views, world) {
-    this.sim = sim; this.views = views; this.W = world; this.keys = {}; this.cache = {}; this.stepSize = 1;
-    this.buildStepper(); this.buildControls(); this.buildHandle(); this.buildLegend(); this.buildOverlayMenu(); this.bindHeader(); this.bindKeys(); this.bindModal();
-    sim.on((ev, data) => this.onSim(ev, data));
-    const mq = window.matchMedia('(max-width:900px)'); const upd = () => { $('#app').classList.toggle('mobile', mq.matches); if (this.handleMobile !== undefined && this.handleMobile !== mq.matches) { this.buildHandle(); this.refreshAll(); } }; mq.addEventListener('change', upd); upd();
-    this.setTab('system'); $('#app').dataset.vt = 'mon';
+  constructor(sim, views, app) {
+    this.sim = sim; this.views = views; this.app = app; this.root = $('#app'); this.demo = new Demo(sim); this.sound = store.get('sound', true); this.mode = 'guided'; this.allControls = false; this.tab = 'shaft'; this.whyOpen = false; this.seenWhy = {};
+    this.W = { shaft: this.wShaft(), ring: this.wRing(), carm: this.wCarm(), wire: this.wWire(), front: this.wFront(), rear: this.wRear(), pics: this.wPics() };
+    this.buildStepper(); this.buildGuide(); this.bindChrome(); this.bindKeys(); sim.on((e, d) => this.onSim(e, d));
+    views.onLayout = () => this.placePip(); views.onFree = (f) => { $('#hudFollow').hidden = !f; }; views.onPick = (id) => this.showPart(id); this.placePip(); this.applySettings();
   }
+  // ================================================================ small helpers
+  hold(btn, on, off) { // press and hold, by finger, mouse or keyboard
+    btn.classList.add('hold'); let down = false; const start = () => { if (down || btn.disabled) return; down = true; btn.classList.add('on'); this.demo.stop(); if (this.toastT && performance.now() - this.toastAt > 900) this.sim.note = ''; on(); }, end = () => { if (!down) return; down = false; btn.classList.remove('on'); off(); };
+    btn.addEventListener('pointerdown', e => { if (e.button > 0) return; e.preventDefault(); btn.focus({ preventScroll: true }); try { btn.setPointerCapture(e.pointerId); } catch { } start(); }); for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) btn.addEventListener(t, end);
+    btn.addEventListener('keydown', e => { if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) { e.preventDefault(); e.stopPropagation(); start(); } }); btn.addEventListener('keyup', e => { if (e.code === 'Space' || e.code === 'Enter') { e.stopPropagation(); end(); } }); btn.addEventListener('blur', end);
+    btn.addEventListener('contextmenu', e => e.preventDefault()); btn.addEventListener('touchstart', e => e.preventDefault(), { passive: false }); return btn;
+  }
+  holdIn(btn, inp, extra) { const S = this.sim; return this.hold(btn, () => Object.assign(S.input, typeof inp === 'function' ? inp() : inp, extra ? extra() : null), () => { const o = typeof inp === 'function' ? inp() : inp; for (const k in o) S.input[k] = 0; S.input.twirl = 0; S.input.fast = 0; S.input.deployFast = 0; S.input.deployMed = 0; }); }
+  beep(kind) { // short clicks, like the clicks of the real wheel. Off in the menu.
+    if (kind === 'lock' || kind === 'released') { try { navigator.vibrate && navigator.vibrate(kind === 'lock' ? 35 : [30, 50, 30]); } catch { } } if (!this.sound) return;
+    try { const A = this.ac || (this.ac = new (window.AudioContext || window.webkitAudioContext)()); if (A.state === 'suspended') A.resume(); const t = A.currentTime, play = (f, at, len, g, type = 'square') => { const o = A.createOscillator(), v = A.createGain(); o.type = type; o.frequency.value = f; v.gain.setValueAtTime(g, t + at); v.gain.exponentialRampToValueAtTime(0.0001, t + at + len); o.connect(v).connect(A.destination); o.start(t + at); o.stop(t + at + len); };
+      if (kind === 'lock' || kind === 'released') { play(1900, 0, 0.018, 0.10); play(1300, 0.028, 0.03, 0.09); } else if (kind === 'tick') play(1500, 0, 0.007, 0.022); else if (kind === 'step') { play(660, 0, 0.12, 0.05, 'sine'); play(990, 0.1, 0.16, 0.05, 'sine'); } else if (kind === 'bad') play(190, 0, 0.22, 0.07, 'sawtooth'); else play(880, 0, 0.09, 0.045, 'sine'); } catch { /* no audio */ }
+  }
+  toast(text, bad = false, ms = 0) { const t = $('#toast'); if (!text) { t.classList.remove('show'); this.toastT = ''; return; } if (this.toastT === text) return; this.toastT = text; this.toastAt = performance.now(); t.textContent = text; t.classList.toggle('bad', bad); t.classList.toggle('low', !$('#hudFollow').hidden); t.classList.add('show'); clearTimeout(this.toastH); if (ms) this.toastH = setTimeout(() => this.toast(''), ms); }
   onSim(ev, data) {
-    if (ev === 'phase') { const t = { 1: 'system', 2: 'system', 3: 'system', 4: 'system', 5: 'handle', 6: 'handle', 7: 'handle', 8: 'system', 9: 'imaging' }[data]; if (t) this.setTab(t); }
-    if (ev === 'score') this.showScore(data);
-    if (ev === 'reset') { $('#scoreModal').hidden = true; this.refreshAll(true); }
+    if (ev === 'phase') { this.beep('step'); this.whyOpen = false; const t = { 1: 'shaft', 2: 'shaft', 3: 'shaft', 4: 'shaft', 5: 'handle', 6: 'carm', 7: 'handle', 8: 'shaft', 9: 'pics' }[data]; if (t) this.setTab(t); if (this.mode === 'guided' && !this.sim.runningSkip) { if (data === 2) this.sim.act.setCarm(VIEWS.arch.lao, VIEWS.arch.cra, false); if (data === 9) this.views.zoom = 1; } }
+    if (ev === 'click') this.beep(data === 'lock' || data === 'released' ? data : 'ok'); if (ev === 'fail') { this.beep('bad'); this.demo.stop(); } if (ev === 'major') this.beep('bad');
+    if (ev === 'score') this.showScore(data); if (ev === 'reset') { this.closeSheet(); this.demo.on = false; this.toast(''); this.setTab('shaft'); } if (ev === 'shown') this.toast('That was the step. Your turn from here.', false, 4000);
   }
-  // ---------- header ----------
-  bindHeader() {
-    const V = this.views;
-    $('#segMode').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; V.setMode(b.dataset.mode); [...$('#segMode').children].forEach(c => c.classList.toggle('on', c === b)); });
-    $('#segLock').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; V.setLock(b.dataset.lock === '1'); [...$('#segLock').children].forEach(c => c.classList.toggle('on', c === b)); });
-    $('#btnOverlay').addEventListener('click', (e) => { e.stopPropagation(); this.toggleOverlayMenu(); });
-    $('#btnLabels').addEventListener('click', () => this.setOverlay('parts', !V.overlay.parts));
-    $('#btnSettings').addEventListener('click', () => { this.buildSettings(); $('#settingsModal').hidden = false; });
-    $('#btnSkip').addEventListener('click', () => { if (this.sim.phase >= 9) this.sim.act.finishNow(); else this.sim.act.skipPhase(); this.refresh(); });
-    $('#btnBack').addEventListener('click', () => { this.sim.act.backPhase(); this.refresh(); });
-    $('#btnReset').addEventListener('click', () => { this.sim.reset(true); this.sim.started = true; });
-    $('#btnCut').addEventListener('click', () => { V.cutaway = !V.cutaway; $('#btnCut').textContent = 'Cutaway: ' + (V.cutaway ? 'on' : 'off'); $('#btnCut').classList.toggle('on', V.cutaway); });
-    $('#zIn').addEventListener('click', () => { V.zoom = clamp(V.zoom * 1.25, 0.5, 4); });
-    $('#zOut').addEventListener('click', () => { V.zoom = clamp(V.zoom / 1.25, 0.5, 4); });
-    $('#viewtabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; $('#app').dataset.vt = b.dataset.vt; [...$('#viewtabs').children].forEach(c => c.classList.toggle('on', c === b)); });
+  applySettings() { const g = this.mode === 'guided'; this.sim.cfg.assist = g; this.views.guided = g; this.root.dataset.mode = this.mode; this.key = ''; }
+  setMode(m) { this.mode = m; this.demo.stop(); this.applySettings(); store.set('mode', m); }
+
+  // ================================================================ header
+  buildStepper() { const n = $('#stepper'); n.innerHTML = ''; this.stEls = PHASES.map(p => { const b = el('button', 'st', `<i><b></b></i><span>${p.short}</span>`); b.type = 'button'; b.dataset.p = p.n; b.tabIndex = -1; n.appendChild(b); return b; }); }
+  bindChrome() {
+    $('#btnBack').onclick = () => { this.demo.stop(); this.sim.act.backPhase(); this.key = ''; }; $('#btnMenu').onclick = () => this.openMenu(); $('#pip').onclick = () => { this.views.swap(); this.syncSeg(); }; $('#hudFollow').onclick = () => this.views.follow(); $('#btnContrast').onclick = () => { if (this.sim.phase < 4) this.sim.act.aortogram('iliac'); else this.sim.act.inject(); };
+    $('#viewSeg').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.v === 'both') this.views.setLayout('split'); else this.views.setMain(b.dataset.v); this.syncSeg(); };
+    const m = $('#modal'); m.addEventListener('pointerdown', e => { if (e.target === m && !this.sheetLocked) this.closeSheet(); }); m.addEventListener('keydown', e => { if (e.key === 'Escape' && !this.sheetLocked) { e.stopPropagation(); this.closeSheet(); } if (e.key === 'Tab') { const f = $$('button,input,select,a,summary', $('#sheet')).filter(x => !x.disabled && x.offsetParent); if (!f.length) return; const a = f[0], z = f[f.length - 1]; if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); } } });
   }
-  // ---------- overlays (visual only: never read by the simulation, scoring or gating) ----------
-  setOverlay(key, val, persist = true) { this.views.overlay[key] = !!val; if (persist) saveOverlays(this.views.overlay); this.syncOverlayBtn(); }
-  setAllOverlays(val) { for (const o of OVERLAYS) this.views.overlay[o.key] = !!val; saveOverlays(this.views.overlay); this.syncOverlayBtn(); }
-  syncOverlayBtn() {
-    const o = this.views.overlay, any = OVERLAYS.some(d => o[d.key]), n = OVERLAYS.filter(d => o[d.key]).length;
-    $('#btnOverlay').textContent = 'Overlays: ' + (any ? 'on' : 'off') + ' \u25BE'; $('#btnOverlay').title = `${n} of ${OVERLAYS.length} overlays on - open the menu`;
-    const lb = $('#btnLabels'); lb.textContent = 'Labels: ' + (o.parts ? 'on' : 'off'); lb.classList.toggle('on', !!o.parts); lb.setAttribute('aria-pressed', o.parts ? 'true' : 'false');
-    document.querySelectorAll('#ovMenu input[data-ov]').forEach(c => { c.checked = !!o[c.dataset.ov]; });
-    const app = $('#app'); for (const d of OVERLAYS) app.classList.toggle('ov-off-' + d.key, !o[d.key]);
+  syncSeg() { const v = this.views.layout === 'split' ? 'both' : this.views.main; $$('#viewSeg button').forEach(b => { b.classList.toggle('on', b.dataset.v === v); b.setAttribute('aria-pressed', b.dataset.v === v); }); }
+  placePip() { const p = $('#pip'), r = this.views.inset; if (!p) return; p.hidden = !r; if (r) { p.style.cssText = `left:${r.x - 2}px;top:${r.y - 2}px;width:${r.w + 4}px;height:${r.h + 4}px`; $('#pipName').textContent = this.views.main === 'flu' ? '3D' : 'X-ray'; } this.syncSeg(); }
+  showPart(id) { const c = $('#partCard'); if (!id || !PARTS[id]) { c.hidden = true; this.app.highlight(null); return; } c.innerHTML = `<b>${PARTS[id].name}</b>${PARTS[id].info}`; c.hidden = false; this.app.highlight(id); clearTimeout(this.partH); this.partH = setTimeout(() => { c.hidden = true; this.app.highlight(null); }, 7000); }
+
+  // ================================================================ guide panel
+  buildGuide() {
+    const g = $('#guide'); g.innerHTML = `<div class="stepline"><span id="gStep"></span><b id="gCount"></b></div><p class="now" id="gNow" aria-live="polite"></p><div class="prog" id="gProg"><b></b></div>
+      <div class="help" id="gHelp"><button id="gShow" type="button">Show me</button><button id="gWhy" type="button" aria-expanded="false">Why?</button></div><div class="watch" id="gWatch" hidden><span>Watch</span><button id="gStop" type="button">Stop, let me do it</button></div><div class="why" id="gWhyT" hidden></div>`;
+    this.g = { step: $('#gStep'), count: $('#gCount'), now: $('#gNow'), prog: $('#gProg'), bar: $('#gProg b'), help: $('#gHelp'), watch: $('#gWatch'), whyT: $('#gWhyT'), whyB: $('#gWhy') };
+    $('#gShow').onclick = () => { if (this.mode !== 'guided') return this.hint(); this.demo.start(); this.key = ''; }; $('#gStop').onclick = () => { this.demo.stop(); this.key = ''; }; this.g.whyB.onclick = () => { this.whyOpen = !this.whyOpen; };
+    this.dock = $('#dock'); this.main = el('button', 'go big'); this.main.type = 'button'; this.main.onclick = () => { const n = this.cur; this.demo.stop(); if (n && n.view) { const v = VIEWS[n.view]; this.sim.act.setCarm(v.lao, v.cra, false); } else if (n) doAction(this.sim, n.action); };
+    this.checks = el('ul', 'checks'); this.tabsEl = el('div', 'tabs'); for (const [id, t] of [['shaft', 'Shaft'], ['carm', 'C-arm'], ['wire', 'Wire'], ['handle', 'Handle'], ['pics', 'Pictures']]) { const b = el('button', '', t); b.type = 'button'; b.dataset.t = id; b.onclick = () => this.setTab(id); this.tabsEl.appendChild(b); }
+    this.actsEl = el('div', 'acts'); const f = $('#foot2'); this.allBtn = el('button', 'link', 'All controls'); this.skipBtn = el('button', 'link', 'Skip this step'); this.allBtn.onclick = () => { this.allControls = !this.allControls; this.key = ''; }; this.skipBtn.onclick = () => { this.demo.stop(); if (this.sim.phase >= 9) this.sim.act.finishNow(); else this.sim.act.skipPhase(); this.key = ''; }; f.append(this.allBtn, this.skipBtn);
   }
-  buildOverlayMenu() {
-    const m = $('#ovMenu');
-    m.innerHTML = `<div class="ovhead"><b>Overlays</b><button id="ovClose" class="sm" aria-label="Close overlays menu">Done</button></div>
-    <div class="ovall"><button id="ovAllOn">All on</button><button id="ovAllOff">All off (lab look)</button></div>
-    <div class="ovlist">${OVERLAYS.map(d => `<label class="ovrow" data-row="${d.key}"><span class="ovtxt"><b>${d.label}</b><small>${d.desc}</small></span><input type="checkbox" role="switch" data-ov="${d.key}"><i class="ovsw"></i></label>`).join('')}</div>
-    <p class="ovnote">The coach line is always on. Overlays are display only: they never change scoring or step gating. Your choices are remembered on this device.</p>`;
-    m.querySelectorAll('input[data-ov]').forEach(c => c.addEventListener('change', e => this.setOverlay(c.dataset.ov, e.target.checked)));
-    m.querySelector('#ovAllOn').onclick = () => this.setAllOverlays(true); m.querySelector('#ovAllOff').onclick = () => this.setAllOverlays(false);
-    m.querySelector('#ovClose').onclick = () => this.toggleOverlayMenu(false);
-    document.addEventListener('pointerdown', e => { if (!m.hidden && !m.contains(e.target) && e.target.id !== 'btnOverlay') this.toggleOverlayMenu(false); });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !m.hidden) this.toggleOverlayMenu(false); });
-    window.addEventListener('resize', () => { if (!m.hidden) this.placeOverlayMenu(); });
-    this.syncOverlayBtn();
+  hint() { const g = guide(this.sim); if (g.now) { this.toast(g.now.text, false, 7000); this.sim.flags.hints = (this.sim.flags.hints || 0) + 1; } }
+  setTab(t) { this.tab = t; $$('button', this.tabsEl || el('div')).forEach(b => b.classList.toggle('on', b.dataset.t === t)); this.key = ''; }
+  soloActions() { const S = this.sim, p = S.phase, L = []; if (p === 2) L.push(['Confirm rotation', 'confirmRotation']); if (p === 4) L.push(['Confirm alignment', 'confirmAlign'], ['Go on without checking', 'skipAlign']); if (p === 6) { if (!S.chk.secondView) L.push(['Confirm both sides', 'confirmSecondView']); L.push(['Unlock', 'unlock']); } if (p === 8 && !S.chk.tabs && !S.flags.tabsUnchecked) L.push(['Check the tabs', 'checkTabs']); return L; }
+  layoutDock(now) { // which widgets are on show
+    const guided = this.mode === 'guided', all = !guided || this.allControls, c = now && now.control, W = this.W, L = []; let key;
+    if (all) { const t = this.tab, acts = guided ? [] : this.soloActions(); key = 'all' + t + (guided ? now && now.button || '' : '') + acts.map(a => a[1]).join(); if (key === this.key) return; this.key = key; L.push(this.tabsEl); L.push(...{ shaft: [W.shaft, W.ring], carm: [W.carm], wire: [W.wire], handle: [W.front, W.rear], pics: [W.pics] }[t]); if (guided && now && now.button) L.unshift(this.main); this.actsEl.innerHTML = ''; for (const [t2, a] of acts) { const b = el('button', a === 'skipAlign' ? '' : 'go', t2); b.type = 'button'; b.onclick = () => this.sim.act[a](); this.actsEl.appendChild(b); } if (acts.length) L.unshift(this.actsEl); if (guided) L.push(this.checks); }
+    else { key = [c, now && now.ring, now && now.view, now && now.id, !!now].join(); if (key === this.key) return; this.key = key; if (now && now.button) L.push(this.main); if (now && now.ring) L.push(W.ring); if (c === 'advance' || c === 'withdraw') L.push(W.shaft); if (c === 'view' || (now && now.view)) L.push(W.carm); if (c === 'wheel' || c === 'wheelBack' || c === 'lock' || (now && (now.id === 'sides' || now.id === 'pace'))) L.push(W.front); if (c === 'macro' || c === 'micro') L.push(W.rear); if (now && now.id === 'wire') L.push(W.wire); L.push(this.checks); }
+    this.dock.replaceChildren(...L.map(x => x.el || x)); this.shown = L;
   }
-  placeOverlayMenu() {
-    const m = $('#ovMenu'), b = $('#btnOverlay').getBoundingClientRect();
-    if ($('#app').classList.contains('mobile')) { m.style.left = '0'; m.style.right = '0'; m.style.top = 'auto'; m.style.bottom = '0'; m.style.width = ''; return; }
-    const wdt = Math.min(360, window.innerWidth - 12); m.style.width = wdt + 'px'; m.style.bottom = 'auto'; m.style.top = Math.round(b.bottom + 6) + 'px'; m.style.right = 'auto'; m.style.left = Math.max(6, Math.min(window.innerWidth - wdt - 6, Math.round(b.right - wdt))) + 'px';
-  }
-  toggleOverlayMenu(open) {
-    const m = $('#ovMenu'); const show = open === undefined ? m.hidden : open; m.hidden = !show; $('#btnOverlay').setAttribute('aria-expanded', show ? 'true' : 'false');
-    if (show) { this.placeOverlayMenu(); this.syncOverlayBtn(); }
-  }
-  bindModal() {
-    $('#settingsModal').addEventListener('click', e => { if (e.target.id === 'settingsModal') $('#settingsModal').hidden = true; });
-  }
-  buildSettings() {
-    const S = this.sim, O = this.views.overlay, sh = $('#settingsSheet');
-    sh.innerHTML = `<h2>Case card and settings</h2><p class="fb" style="color:#9fb6d6">Instructor-set case card. Pacing rules: default OFF until the valve touches; about 120 if the root bounces; rapid pacing only at final release and only if the card says so.</p>
-    <div class="row"><label><input type="checkbox" id="cfFast" ${S.cfg.finalFast ? 'checked' : ''}> Case card: rapid pacing at final release (phase 7)</label></div>
-    <div class="row"><label>Wire stiffness: <select id="cfStiff"><option value="1" ${(S.cfg.wireStiffness ?? 1) === 1 ? 'selected' : ''}>standard (1.0)</option><option value="1.4" ${S.cfg.wireStiffness === 1.4 ? 'selected' : ''}>extra-stiff (1.4)</option></select></label></div>
-    <h4>Physics model</h4><p class="fb" style="color:#9fb6d6" id="physNote">${PH.PHYSICS_NOTE}</p>
-    <p class="ro" style="font-size:12px">${(() => { const c = PH.countBySource(); return `${c['IFU'] || 0} values from the IFU <span class="srcpill ifu">IFU</span>, ${c['public source'] || 0} from other public sources <span class="srcpill pub">public</span>, ${c['derived from published geometry'] || 0} derived from that geometry <span class="srcpill derived">derived</span>, ${c[PH.ESTIMATE] || 0} teaching estimates <span class="srcpill est">estimate</span>.`; })()} Crimped length ${PH.CONSTANTS.frameCrimpLenMm} mm and capsule travel ${PH.CONSTANTS.capsuleTravelMm} mm follow from the 48 mm, 9-cell lattice and the 6.3 mm capsule; the crown (44 mm free) is held by the aorta in situ.</p>
-    <details><summary class="ro">Show all ${PH.describeConstants().length} constants with their provenance</summary><div class="ro" style="font-size:11px;max-height:200px;overflow:auto">${PH.describeConstants().map(c => { const cls = c.status === 'IFU' ? 'ifu' : c.status === 'public source' ? 'pub' : c.status === PH.ESTIMATE ? 'est' : 'derived'; const lab = { ifu: 'IFU', pub: 'public', est: 'estimate', derived: 'derived' }[cls]; return `<div><b>${c.name}</b> = ${c.value} ${c.unit} - ${c.meaning} <span class="srcpill ${cls}">${lab}</span></div>`; }).join('')}</div></details>
-    <details><summary class="ro">Public sources</summary><div class="ro" id="refList" style="font-size:11px">${PH.REFERENCES.map(r => `<div>${r.n}. <a href="${r.url}" target="_blank" rel="noopener" style="color:#9fd0ff">${r.title}</a> - ${r.what}</div>`).join('')}</div></details>
-    <h4>Overlays</h4><p class="ro" style="font-size:12px">Use the <b>Overlays</b> menu in the header (and the <b>Labels</b> button on the 3D panel) to show or hide labels, readouts, the plan-view inset and the handle status text.</p>
-    <h4>Keys</h4><p class="ro" style="font-size:12px">Arrows = C-arm (Shift = 5 deg) | W/S advance/withdraw (Shift fast) | Q/E rotate | F/G flex +/- | X/Z deploy/resheath (Shift fast) | I/K wire advance/pull | H hold wire | M macro slide | U unlock | P pacing | T wire tug | C aortogram</p>
-    <h4>Build</h4><p class="ro" style="font-size:12px" id="buildInfo">Build marker: <b id="buildMarkSettings">${(document.querySelector('meta[name=navitor-build]') || {}).content || 'dev'}</b> &middot; built ${(document.querySelector('meta[name=navitor-built]') || {}).content || ''}. If a colleague sees a different marker, one of you has a cached copy: hard-refresh (Ctrl/Cmd+Shift+R). The page also checks for a newer build when it loads and when you return to the tab.</p>
-    <div class="row"><button id="stClose" class="primary">Done</button></div>`;
-    sh.querySelector('#cfStiff').onchange = e => S.act.setCard({ wireStiffness: parseFloat(e.target.value) });
-    sh.querySelector('#cfFast').onchange = e => S.act.setCard({ finalFast: e.target.checked });
-    sh.querySelector('#stClose').onclick = () => { $('#settingsModal').hidden = true; };
-  }
-  // ---------- stepper ----------
-  buildStepper() {
-    const st = $('#stepper'); st.innerHTML = '';
-    PHASES.forEach(p => st.appendChild(el('div', { class: 'chip locked', 'data-p': p.n }, `<i>${p.n}</i><span>${p.short}</span>`)));
-    // optional: tap the NEXT phase circle (only forward by one) to skip the current phase; the header button is the main route
-    st.addEventListener('click', e => { const c = e.target.closest('.chip'); if (!c) return; const S = this.sim; if (!S.finished && +c.dataset.p === S.phase + 1 && S.phase < 9) { S.act.skipPhase(); this.refresh(); } });
-  }
-  // ---------- controls ----------
-  hold(btn, on, off) {
-    btn.classList.add('hold');
-    const down = e => { e.preventDefault(); try { btn.setPointerCapture(e.pointerId); } catch { } btn.classList.add('on'); on(); };
-    const up = () => { if (btn.classList.contains('on')) { btn.classList.remove('on'); off(); } };
-    btn.addEventListener('pointerdown', down); btn.addEventListener('pointerup', up); btn.addEventListener('pointercancel', up); btn.addEventListener('lostpointercapture', up);
-    btn.addEventListener('contextmenu', e => e.preventDefault());
-    btn.addEventListener('touchstart', e => e.preventDefault(), { passive: false }); btn.addEventListener('selectstart', e => e.preventDefault()); btn.addEventListener('dragstart', e => e.preventDefault());
-  }
-  buildControls() {
-    const S = this.sim, tabs = $('#ctabs'), cards = $('#ccards');
-    const mk = (id, title, html) => { const c = el('div', { class: 'card2', 'data-card': id }, `<h4>${title}</h4>` + html); cards.appendChild(c); return c; };
-    // C-arm
-    const carm = mk('carm', 'C-arm', `<div class="ro" id="carmRO" style="text-align:center;margin-bottom:4px">AP 0 / CRA 0</div>
-      <div class="pad"><span></span><button data-c="0,1" aria-label="Cranial">&#9650;</button><span></span><button data-c="-1,0" aria-label="RAO">&#9664;</button><button class="mid" id="stepBtn">1&deg;</button><button data-c="1,0" aria-label="LAO">&#9654;</button><span></span><button data-c="0,-1" aria-label="Caudal">&#9660;</button><span></span></div>
-      <div class="row"><button id="pCusp">CT plan: cusp overlap<br><small>RAO 36 / CAU 24</small></button><button id="p3c">CT plan: 3-cusp<br><small>LAO 26 / CRA 24</small></button><button id="pAP" style="flex:0 0 52px">AP</button></div>
-      <div class="lbl"><span>Arrow keys: L/R = RAO/LAO, Up/Dn = CRA/CAU</span></div>`);
-    carm.querySelectorAll('[data-c]').forEach(b => { const [dl, dc] = b.dataset.c.split(',').map(Number); let tm = null, iv = null;
-      const step = () => S.act.nudgeCarm(dl * this.stepSize, dc * this.stepSize);
-      b.addEventListener('pointerdown', e => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch { } step(); tm = setTimeout(() => { iv = setInterval(step, 110); }, 380); });
-      const up = () => { clearTimeout(tm); clearInterval(iv); }; b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up); b.style.touchAction = 'none'; });
-    carm.querySelector('#stepBtn').onclick = e => { this.stepSize = this.stepSize === 1 ? 5 : 1; e.target.innerHTML = this.stepSize + '&deg;'; };
-    carm.querySelector('#pCusp').onclick = () => S.act.setCarm(-36, -24, false);
-    carm.querySelector('#p3c').onclick = () => S.act.setCarm(26, 24, false);
-    carm.querySelector('#pAP').onclick = () => S.act.setCarm(0, 0, false);
-    // system
-    const sys = mk('system', 'FlexNav system', `
-      <div class="row"><button id="bAdv" class="hold">&#9650; Advance</button><button id="bWd" class="hold">&#9660; Withdraw</button></div>
-      <div class="row"><button id="bTw" class="hold">Advance + slow twirl</button><label style="display:flex;gap:6px;align-items:center;min-height:38px"><input type="checkbox" id="fastChk" style="width:22px;height:22px"> fast</label></div>
-      <div class="row"><button id="bRotL" class="hold">&#10226; Rotate</button><button id="bRotR" class="hold">Rotate &#10227;</button></div>
-      <div class="row"><button id="bFlexM" class="hold">Flex &minus;</button><button id="bFlexP" class="hold">Flex +</button></div>
-      <div class="g3"><div><div class="lbl"><span>Flex</span></div><div class="gauge"><i id="gFlex"></i><b id="gReq"></b></div></div><div><div class="lbl"><span>Feel</span></div><div class="gauge"><i id="gRes"></i></div></div><div><div class="lbl"><span>Wind-up</span></div><div class="gauge"><i id="gTq"></i></div></div></div>
-      <div class="lbl"><span id="flexTxt" class="ro"></span><span id="resTxt" class="ro"></span></div>`);
-    this.hold(sys.querySelector('#bAdv'), () => { S.hold('adv', 1); S.hold('fast', this.fastChk()); }, () => { S.hold('adv', 0); });
-    this.hold(sys.querySelector('#bWd'), () => { S.hold('adv', -1); S.hold('fast', this.fastChk()); }, () => { S.hold('adv', 0); });
-    this.hold(sys.querySelector('#bTw'), () => { S.hold('adv', this.sim.phase === 8 ? -1 : 1); S.hold('twirl', 1); S.hold('fast', this.fastChk()); }, () => { S.hold('adv', 0); S.hold('twirl', 0); });
-    this.hold(sys.querySelector('#bRotL'), () => S.hold('rot', 1), () => S.hold('rot', 0));
-    this.hold(sys.querySelector('#bRotR'), () => S.hold('rot', -1), () => S.hold('rot', 0));
-    this.hold(sys.querySelector('#bFlexM'), () => S.hold('flex', -1), () => S.hold('flex', 0));
-    this.hold(sys.querySelector('#bFlexP'), () => S.hold('flex', 1), () => S.hold('flex', 0));
-    // wire + pacing
-    const wr = mk('wire', 'Wire, pressure, pacing', `
-      <div class="row"><button id="bHold">Wire: fixed (held)</button><button id="bTug">Gentle wire tug</button></div>
-      <div class="row"><button id="bWAdv" class="hold">Wire advance</button><button id="bWPull" class="hold">Wire pull</button></div>
-      <div class="lbl"><span>Forward pressure on system</span><span id="pTxt" class="ro"></span></div><div class="sl"><span class="band" id="pBand"></span><input type="range" id="sPress" min="0" max="100" value="20"></div>
-      <div class="lbl"><span>Wire tension (a little pull)</span><span id="wTxt" class="ro"></span></div><div class="sl"><span class="band" id="wBand"></span><input type="range" id="sWire" min="0" max="100" value="0"></div>
-      <div class="lbl"><span>Pacing</span><span id="pacTxt" class="ro"></span></div>
-      <div class="row" id="pacRow"><button data-pm="off" class="on">Off</button><button data-pm="120">~120</button><button data-pm="fast">Rapid</button></div>`);
-    wr.querySelector('#bHold').onclick = () => S.act.toggleHold();
-    this.hold(wr.querySelector('#bWAdv'), () => S.hold('wire', 1), () => S.hold('wire', 0));
-    this.hold(wr.querySelector('#bWPull'), () => S.hold('wire', -1), () => S.hold('wire', 0));
-    wr.querySelector('#sPress').oninput = e => S.act.setPress(e.target.value / 100);
-    wr.querySelector('#sWire').oninput = e => S.act.setWireTension(e.target.value / 100);
-    wr.querySelector('#bTug').onclick = () => S.act.tug();
-    wr.querySelectorAll('[data-pm]').forEach(b => b.onclick = () => S.act.setPacing(b.dataset.pm));
-    // imaging + close
-    const im = mk('imaging', 'Imaging and closure', `
-      <div class="row"><button id="bAorto">Aortogram (root)</button><button id="bIliac">Iliac / femoral angiogram</button></div>
-      <div class="row"><button id="bRmWire">Remove wire + pigtail</button></div>
-      <div class="row"><button id="bPre">Preclose device <span id="preN">0/2</span></button><button id="bHemo">Hemostasis</button></div>
-      <div class="lbl"><span id="closeTxt">Sequence: aortogram, wire out, iliac angiogram, 2 preclose devices, hemostasis.</span></div>`);
-    im.querySelector('#bAorto').onclick = () => S.act.aortogram('root');
-    $('#bInject').onclick = () => S.act.inject();
-    im.querySelector('#bIliac').onclick = () => S.act.aortogram('iliac');
-    im.querySelector('#bRmWire').onclick = () => S.act.removeWire();
-    im.querySelector('#bPre').onclick = () => S.act.preclose();
-    im.querySelector('#bHemo').onclick = () => S.act.hemostasis();
-    // tabs (mobile)
-    this.tabDefs = [['carm', 'C-arm'], ['system', 'System'], ['wire', 'Wire / pace'], ['imaging', 'Imaging'], ['handle', 'Handle']];
-    this.tabDefs.forEach(([id, t]) => { const b = el('button', { 'data-t': id, class: 'sm' }, t); b.onclick = () => this.setTab(id); tabs.appendChild(b); });
-  }
-  fastChk() { return $('#fastChk').checked ? 1 : 0; }
-  setTab(id) {
-    this.tab = id;
-    document.querySelectorAll('#ctabs button').forEach(b => b.classList.toggle('on', b.dataset.t === id));
-    document.querySelectorAll('.card2').forEach(c => c.classList.toggle('cur', c.dataset.card === id));
-    const hp = $('#handlePanel'); hp.classList.toggle('mobileHide', false);
-    if ($('#app').classList.contains('mobile')) { hp.style.display = id === 'handle' ? 'block' : 'none'; } else hp.style.display = '';
-  }
-  // ---------- legend ----------
-  buildLegend() {
-    const lg = $('#legend'); lg.innerHTML = '';
-    for (const id in PARTS) { const b = el('button', { 'data-p': id }, PARTS[id].name); lg.appendChild(b);
-      b.addEventListener('pointerenter', () => this.showPart(id, false)); b.addEventListener('pointerleave', () => this.showPart(this.views.legendPart || null, false));
-      b.addEventListener('click', () => { this.views.legendPart = this.views.legendPart === id ? null : id; this.showPart(this.views.legendPart, true); }); }
-    this.views.onHover = (id, click) => { if (click && id) { this.views.legendPart = id; } this.showPart(id || this.views.legendPart, false); };
-  }
-  showPart(id, sticky) {
-    this.views.dev.setHighlight(id || null);
-    document.querySelectorAll('#legend button').forEach(b => b.classList.toggle('hl', b.dataset.p === (this.views.legendPart || id)));
-    const pi = $('#partinfo'); if (id && PARTS[id]) { pi.style.display = 'block'; pi.innerHTML = `<b>${PARTS[id].name}</b> - ${PARTS[id].info}`; } else pi.style.display = 'none';
-  }
-  // Handle diagram geometry. Phones (<= 900 px) get a portrait layout that fills the width (wheel >= 150 px across at 360 px wide), desktop a moderately larger landscape one.
-  get hP() { return this.handleMobile ? {
-      vb: [360, 524], title: { x: 8, y: 16, fs: 13 }, house: { x: 2, y: 24, w: 356, h: 210, rx: 40 },
-      wheel: { cx: 90, cy: 129, R: 78, hit: 88 }, cap1: { y: 256, y2: 273, fs: 12.5, fs2: 12.5 },
-      micro: { cx: 269, cy: 86, r: 38, mb: { y: 138, h: 50, x1: 184, w1: 80, x2: 272, w2: 82 } },
-      macro: { x1: 4, x2: 186, y: 288, w: 170, h: 62, fs: 13, fs2: 12.5, capY: 372, capY2: 389 },
-      lock: { tx: 18, ty: 436, head: -20, hfs: 13, h: 32, white: 220, gray: 108, tfs: 13, ty1: 21, fillH: 8, caret: 'M0 42 l-8 12 h16z', icon: 'translate(220 -3) scale(1.7)', hintY: 80, hfs2: 12.5 } }
-    : {
-      vb: [430, 334], title: { x: 8, y: 16, fs: 12 }, house: { x: 6, y: 26, w: 418, h: 158, rx: 48 },
-      wheel: { cx: 84, cy: 105, R: 62, hit: 72 }, cap1: { y: 204, y2: 221, fs: 10.5, fs2: 10 },
-      micro: { cx: 228, cy: 80, r: 29, mb: { y: 122, h: 32, x1: 188, w1: 38, x2: 232, w2: 38 } },
-      macro: { x1: 294, x2: 294, y: 36, w: 124, h: 60, fs: 11, fs2: 11, capY: 204, capY2: 221, stack: true },
-      lock: { tx: 20, ty: 262, head: -12, hfs: 12, h: 24, white: 288, gray: 112, tfs: 11.5, ty1: 16, fillH: 6, caret: 'M0 32 l-6 9 h12z', icon: 'translate(288 -2) scale(1.1)', hintY: 62, hfs2: 11.5 } }; }
-  handleSvg(mob) {
-    const P = this.hP, W = P.wheel, Mi = P.micro, Mc = P.macro, L = P.lock, k = W.R / 56, km = Mi.r / 28, C = P.cap1, mb = Mi.mb;
-    const mx2 = Mc.stack ? Mc.x1 : Mc.x2, my2 = Mc.stack ? Mc.y + Mc.h + 8 : Mc.y;
-    const mcx1 = Mc.x1 + Mc.w / 2, mcx2 = mx2 + Mc.w / 2, capX = Mc.stack ? mcx1 : (Mc.x1 + Mc.x2 + Mc.w) / 2;
-    const H = P.house;
-    return `<svg id="hsvg" viewBox="0 0 ${P.vb[0]} ${P.vb[1]}" role="img" aria-label="FlexNav handle diagram">
-      <defs>
-        <linearGradient id="hgHouse" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbfcfe"/><stop offset=".55" stop-color="#e3e8ef"/><stop offset="1" stop-color="#b9c3d0"/></linearGradient>
-        <linearGradient id="hgWheel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5aa0ff"/><stop offset="1" stop-color="#1d55b8"/></linearGradient>
-        <radialGradient id="hgHub" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#eaf2ff"/><stop offset="1" stop-color="#9db7dc"/></radialGradient>
-        <linearGradient id="hgMicro" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6d7682"/><stop offset="1" stop-color="#2d343d"/></linearGradient>
-        <linearGradient id="hgMacro" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f93ec"/><stop offset="1" stop-color="#2460b8"/></linearGradient>
-        <radialGradient id="hgLock" cx=".4" cy=".35" r=".75"><stop offset="0" stop-color="#ffe9a3"/><stop offset="1" stop-color="#d9a43a"/></radialGradient>
-        <filter id="hsh" x="-20%" y="-20%" width="140%" height="160%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#000" flood-opacity=".45"/></filter>
-      </defs>
-      <text x="${P.title.x}" y="${P.title.y}" fill="#8fa6c8" font-size="${P.title.fs}">FlexNav handle - teaching diagram, not to scale</text>
-      <g filter="url(#hsh)"><rect x="${H.x}" y="${H.y}" width="${H.w}" height="${H.h}" rx="${H.rx}" fill="url(#hgHouse)" stroke="#8d9aab" stroke-width="1.2"/>
-      <rect x="${H.x + 10}" y="${H.y + 6}" width="${H.w - 20}" height="${H.h * 0.28}" rx="${H.rx * 0.6}" fill="#fff" opacity=".45"/></g>
-      <g id="wheel" transform="translate(${W.cx} ${W.cy})" style="cursor:grab;touch-action:none"><circle r="${W.hit}" fill="#000" fill-opacity="0.001" id="wheelHit"/>
-        <circle r="${W.R + 3 * k}" fill="#0f1a2e" opacity=".18"/><circle id="wheelRing" r="${W.R}" fill="url(#hgWheel)" stroke="#143f8f" stroke-width="${2 * Math.max(1, k * 0.8)}"/><g id="wheelRot"></g>
-        <circle r="${22 * k}" fill="url(#hgHub)" stroke="#6f8fb8" stroke-width="1"/><text y="${3.5 * k}" text-anchor="middle" fill="#163a6e" font-size="${9 * k}" font-weight="700">DEPLOY</text>
-        <path d="M ${-W.R - 9 * k} ${-6 * k} l 0 ${12 * k} l ${-7 * k} ${-6 * k} z" fill="#163a6e"/></g>
-      <text id="tWheel1" x="${W.cx}" y="${C.y}" text-anchor="middle" fill="#cfe3ff" font-size="${C.fs}">Deployment / re-sheath wheel</text><text id="tWheel2" x="${W.cx}" y="${C.y2}" text-anchor="middle" fill="#8fa6c8" font-size="${C.fs2}">turn with the arrow = deploy</text>
-      <g id="micro" transform="translate(${Mi.cx} ${Mi.cy})" style="cursor:pointer"><circle r="${Mi.r + 2}" fill="#0f1a2e" opacity=".2"/><circle r="${Mi.r}" fill="url(#hgMicro)" stroke="#1d232b" stroke-width="1.5"/><g id="microRot"></g><text id="tMicroIn" y="${3 * km}" text-anchor="middle" fill="#f3f6fa" font-size="${(mob ? 10 : 9) * km}" font-weight="700">MICRO</text></g>
-      <g id="microBtns"><rect id="muM" x="${mb.x1}" y="${mb.y}" width="${mb.w1}" height="${mb.h}" rx="8" fill="#3a4350" stroke="#6b7684"/><text x="${mb.x1 + mb.w1 / 2}" y="${mb.y + mb.h / 2 + 6}" text-anchor="middle" fill="#f3f6fa" font-size="${mob ? 26 : 16}" style="pointer-events:none">-</text>
-      <rect id="muP" x="${mb.x2}" y="${mb.y}" width="${mb.w2}" height="${mb.h}" rx="8" fill="#3a4350" stroke="#6b7684"/><text x="${mb.x2 + mb.w2 / 2}" y="${mb.y + mb.h / 2 + 6}" text-anchor="middle" fill="#f3f6fa" font-size="${mob ? 26 : 16}" style="pointer-events:none">+</text></g>
-      <text id="tMicro1" x="${Mi.cx}" y="${C.y}" text-anchor="middle" fill="#dfe6f0" font-size="${C.fs}">Micro adjustment wheel</text><text id="tMicro2" x="${Mi.cx}" y="${C.y2}" text-anchor="middle" fill="#8fa6c8" font-size="${C.fs2}">- = fine re-sheath, + = undo</text>
-      <g id="macro"><rect id="mac1" x="${Mc.x1}" y="${Mc.y}" width="${Mc.w}" height="${Mc.h}" rx="12" fill="url(#hgMacro)" stroke="#dbe6ff" stroke-width="1.5"/><rect id="mac2" x="${mx2}" y="${my2}" width="${Mc.w}" height="${Mc.h}" rx="12" fill="url(#hgMacro)" stroke="#dbe6ff" stroke-width="1.5"/>
-      <text x="${mcx1}" y="${Mc.y + Mc.h * 0.43}" text-anchor="middle" fill="#fff" font-size="${Mc.fs}" font-weight="700" style="pointer-events:none">MACRO SLIDE</text><text id="mac1t" x="${mcx1}" y="${Mc.y + Mc.h * 0.72}" text-anchor="middle" fill="#eaf2ff" font-size="${Mc.fs2}" style="pointer-events:none">close nosecone</text>
-      <text x="${mcx2}" y="${my2 + Mc.h * 0.43}" text-anchor="middle" fill="#fff" font-size="${Mc.fs}" font-weight="700" style="pointer-events:none">MACRO SLIDE</text><text x="${mcx2}" y="${my2 + Mc.h * 0.72}" text-anchor="middle" fill="#eaf2ff" font-size="${Mc.fs2}" style="pointer-events:none">hold both = close</text></g>
-      <text id="tMacro1" x="${capX}" y="${Mc.capY}" text-anchor="middle" fill="#dfe6f0" font-size="${C.fs}">Macro slide buttons</text><text id="tMacro2" x="${capX}" y="${Mc.capY2}" text-anchor="middle" fill="#8fa6c8" font-size="${C.fs2}">nosecone, after release</text>
-      <g id="lockbar" transform="translate(${L.tx} ${L.ty})"><text id="tLockHead" x="0" y="${L.head}" fill="#cfe3ff" font-size="${L.hfs}">Deployment indicator and lock</text>
-        <rect x="-4" y="-4" width="${L.white + L.gray + 8}" height="${L.h + 8}" rx="7" fill="#0c1322" stroke="#2d3f5f"/>
-        <rect x="0" y="0" width="${L.white}" height="${L.h}" rx="4" fill="#f4f7ff"/><rect x="${L.white}" y="0" width="${L.gray}" height="${L.h}" rx="4" fill="#6b7280"/>
-        <text id="tWhite" x="${L.white / 2}" y="${L.ty1}" text-anchor="middle" fill="#223" font-size="${L.tfs}">white zone: re-sheath possible</text><text id="tGray" x="${L.white + L.gray / 2 + 12}" y="${L.ty1}" text-anchor="middle" fill="#fff" font-size="${L.tfs - 0.5}">gray: no return</text>
-        <rect id="fillBar" x="0" y="${L.h}" width="0" height="${L.fillH}" fill="#4fc3ff"/><path id="caret" d="${L.caret}" fill="#ffd24a"/>
-        <g id="lockIcon" transform="${L.icon}" style="cursor:pointer"><circle cx="0" cy="10" r="15" fill="url(#hgLock)" stroke="#8a6a1e" stroke-width="1.2"/><rect id="lockBody" x="-7" y="9" width="14" height="10" rx="2" fill="#2a2110"/><path id="lockShackle" d="M-4.5 9 v-3.5 a4.5 4.5 0 0 1 9 0 v3.5" fill="none" stroke="#2a2110" stroke-width="2.4"/></g>
-        <text id="tLockHint" x="${(L.white + L.gray) / 2}" y="${L.hintY}" text-anchor="middle" fill="#ffd24a" font-size="${L.hfs2}">lock engages at the gray zone - press the lock to release</text></g>
-    </svg>`;
-  }
-  // ---------- handle diagram (SVG) ----------
-  buildHandle() {
-    const S = this.sim, box = $('#handleBox');
-    const mob = window.matchMedia('(max-width:900px)').matches; this.handleMobile = mob; this.fillMax = mob ? 275 : 360;
-    box.innerHTML = this.handleSvg(mob) + `
-<div class="hside">
-    <div class="mdep" id="mDep"><div class="mdhead">Deploy by touch: press and hold, or tap for precision</div>
-      <div class="mdrow"><button id="mHoldDep" class="mbig hold">Hold to deploy (slow)</button><button id="mHoldRes" class="mbig hold">Hold to resheath</button></div>
-      <div class="mdrow"><button id="mTapDep" class="mtap">Tap to deploy: +2 mm</button><button id="mTapRes" class="mtap">Tap to resheath: -2 mm</button></div>
-      <div class="mdrow"><button id="mUnlock" class="mbig">Unlock (needed at 80%)</button><div id="mdTxt" class="ro mdstat">deployed 0%</div></div></div>
-    <div class="hbtns three"><button id="hRes" class="hold">&#9664; Resheath</button><button id="hDep" class="hold">Deploy slow &#9654;</button><button id="hDepF" class="hold">Deploy fast &#9654;&#9654;</button></div>
-    <div class="hbtns"><button id="hMacro" class="hold" style="grid-column:span 2">Macro slide: close nosecone</button><button id="hUnlock">Unlock (U)</button><button id="hMuM" class="hold" title="MICRO wheel: fine recapture only">Micro &minus; (fine recapture)</button><button id="hMuP" class="hold" title="MICRO wheel: fine recapture only">Micro + (undo)</button></div>
-        <div class="speed"><span id="spdTxt" class="ro">wheel speed: -</span></div><div class="gauge"><i id="gSpd"></i></div><div class="speed"><span id="fTxt" class="ro">deployed 0%</span></div><div class="speed"><span id="feelTxt" class="ro">recapture feel: free</span></div><div class="gauge"><i id="gFeel"></i></div>
-<input type="range" id="wheelSlider" min="0" max="100" value="0" aria-label="Deployment fraction (fallback slider)"></div>`;
-    const wr = box.querySelector('#wheelRot'); const Rw = this.hP.wheel.R, kw = Rw / 56;
-    wr.innerHTML = Array.from({ length: 18 }, (_, i) => `<rect x="${-2.6 * kw}" y="${-Rw + 1}" width="${5.2 * kw}" height="${13 * kw}" rx="${1.5 * kw}" fill="#0f3f93" opacity=".55" transform="rotate(${i * 20})"/>`).join('');
-    const mr = box.querySelector('#microRot'), rm = this.hP.micro.r, km = rm / 28; mr.innerHTML = Array.from({ length: 12 }, (_, i) => `<rect x="${-1.6 * km}" y="${-rm + 1}" width="${3.2 * km}" height="${7 * km}" rx="1" fill="#141920" opacity=".7" transform="rotate(${i * 30})"/>`).join('');
-    this.svg = box.querySelector('svg');
-    // wheel drag: angle about the wheel centre. Works for mouse and real touch (pointer capture, touch-action none, touchstart default prevented so the page never scrolls or fires a ghost click).
-    // Passing through the centre (dead zone) pauses the turn and re-syncs on exit, so there is no 180-degree flip. Coalesced touch samples are all applied.
-    const wheel = box.querySelector('#wheel'); let drag = null;
-    const geo = () => { const c = wheel.querySelector('#wheelRing'), r = c.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2, R: r.width / 2 }; };
-    const ang = (e, g) => Math.atan2(e.clientY - g.cy, e.clientX - g.cx) * 180 / Math.PI;
-    wheel.addEventListener('touchstart', e => e.preventDefault(), { passive: false }); wheel.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
-    wheel.addEventListener('contextmenu', e => e.preventDefault());
-    wheel.addEventListener('pointerdown', e => { e.preventDefault(); try { wheel.setPointerCapture(e.pointerId); } catch { } const g = geo(); drag = { id: e.pointerId, a: ang(e, g), dead: Math.hypot(e.clientX - g.cx, e.clientY - g.cy) < 0.22 * g.R }; wheel.style.cursor = 'grabbing'; wheel.classList.add('on'); });
-    wheel.addEventListener('pointermove', e => {
-      if (!drag || e.pointerId !== drag.id) return; const g = geo();
-      // a fast finger or a slow frame rate coalesces many samples into one event: walk through all of them so no turn is lost
-      const evs = (e.getCoalescedEvents && e.getCoalescedEvents()) || []; const list = evs.length ? evs : [e];
-      for (const p of list) {
-        if (Math.hypot(p.clientX - g.cx, p.clientY - g.cy) < 0.22 * g.R) { drag.dead = true; continue; }
-        const a = ang(p, g); if (drag.dead) { drag.dead = false; drag.a = a; continue; }
-        let d = a - drag.a; if (d > 180) d -= 360; if (d < -180) d += 360; drag.a = a;
-        if (d) S.act.wheel(d / 1800);
-      }
-    });
-    const end = (e) => { if (drag && (!e || e.pointerId === drag.id)) { drag = null; wheel.style.cursor = 'grab'; wheel.classList.remove('on'); } }; wheel.addEventListener('pointerup', end); wheel.addEventListener('pointercancel', end); wheel.addEventListener('lostpointercapture', end);
-    box.querySelector('#lockIcon').addEventListener('click', () => S.act.unlock());
-    box.querySelector('#hUnlock').onclick = () => S.act.unlock();
-    // macro buttons (both svg rects and the big button hold the macro slide)
-    const macOn = () => S.hold('macro', 1), macOff = () => S.hold('macro', 0);
-    for (const id of ['#mac1', '#mac2']) { const r = box.querySelector(id); r.style.cursor = 'pointer'; r.addEventListener('pointerdown', e => { e.preventDefault(); r.setPointerCapture(e.pointerId); macOn(); }); r.addEventListener('pointerup', macOff); r.addEventListener('pointercancel', macOff); }
-    this.hold(box.querySelector('#hMacro'), macOn, macOff);
-    // deploy buttons
-    this.hold(box.querySelector('#hDep'), () => { S.hold('deploy', 1); S.hold('deployFast', 0); }, () => { S.hold('deploy', 0); });
-    this.hold(box.querySelector('#hDepF'), () => { S.hold('deploy', 1); S.hold('deployFast', 1); }, () => { S.hold('deploy', 0); S.hold('deployFast', 0); });
-    this.hold(box.querySelector('#mHoldDep'), () => { S.hold('deploy', 1); S.hold('deployFast', 0); }, () => { S.hold('deploy', 0); });
-    this.hold(box.querySelector('#mHoldRes'), () => { S.hold('deploy', -1); S.hold('deployFast', 0); }, () => { S.hold('deploy', 0); });
-    for (const [id, mm] of [['#mTapDep', 2], ['#mTapRes', -2]]) { const b = box.querySelector(id); b.addEventListener('touchstart', e => e.preventDefault(), { passive: false }); b.addEventListener('contextmenu', e => e.preventDefault()); b.addEventListener('selectstart', e => e.preventDefault()); b.addEventListener('pointerdown', e => { if (e.button === 0 || e.pointerType === 'touch') { e.preventDefault(); if (!b.disabled) S.act.stepMm(mm); } }); b.addEventListener('click', e => { if (e.detail === 0 && !b.disabled) S.act.stepMm(mm); }); } // one step per tap on pointer-down (the touchstart default is prevented, so no ghost click can repeat it); Enter / Space still work
-    box.querySelector('#mUnlock').onclick = () => S.act.unlock();
-    this.hold(box.querySelector('#hRes'), () => { S.hold('deploy', -1); S.hold('deployFast', 0); }, () => { S.hold('deploy', 0); });
-    // micro
-    const muRep = (dir) => { let iv = null; return [() => { S.act.microStep(dir * 0.25); iv = setInterval(() => S.act.microStep(dir * 0.25), 140); }, () => clearInterval(iv)]; };
-    for (const [id, dir] of [['#muM', -1], ['#muP', 1], ['#micro', -1]]) { const r = box.querySelector(id); const [a, b] = muRep(dir); r.style.cursor = 'pointer'; r.addEventListener('pointerdown', e => { e.preventDefault(); r.setPointerCapture(e.pointerId); a(); }); r.addEventListener('pointerup', b); r.addEventListener('pointercancel', b); }
-    for (const [id, dir] of [['#hMuM', -1], ['#hMuP', 1]]) { const [a, b] = muRep(dir); this.hold(box.querySelector(id), a, b); }
-    // slider fallback
-    const sl = box.querySelector('#wheelSlider'); this.sliderDown = false; sl.addEventListener('pointerdown', () => { this.sliderDown = true; }); const sUp = () => { this.sliderDown = false; sl.blur(); }; sl.addEventListener('pointerup', sUp); sl.addEventListener('pointercancel', sUp); sl.addEventListener('change', () => { if (!this.sliderDown) sl.blur(); });
-    sl.oninput = () => { S.stepExact = false; S.hold('sliderTarget', sl.value / 100); }; // the sim follows the slider at a safe (slow) wheel speed
-    this.handleRef = { sl };
-  }
-  // ---------- keys ----------
-  bindKeys() {
-    const S = this.sim;
-    const map = {
-      KeyW: ['adv', 1], KeyS: ['adv', -1], KeyQ: ['rot', 1], KeyE: ['rot', -1], KeyF: ['flex', 1], KeyG: ['flex', -1], KeyX: ['deploy', 1], KeyZ: ['deploy', -1], KeyI: ['wire', 1], KeyK: ['wire', -1], KeyM: ['macro', 1],
-    };
-    addEventListener('keydown', e => {
-      if (!S.started || e.target.matches('input[type=text],textarea') || e.metaKey || e.ctrlKey) return;
-      const c = e.code;
-      if (c.startsWith('Arrow')) { e.preventDefault(); const st = e.shiftKey ? 5 : 1; const m = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[c]; S.act.nudgeCarm(m[0] * st, m[1] * st); return; }
-      if (map[c]) { e.preventDefault(); if (e.repeat) return; const [n, v] = map[c]; S.hold(n, v); if (n === 'adv' || n === 'deploy') { S.hold('fast', e.shiftKey ? 1 : 0); S.hold('deployFast', e.shiftKey ? 1 : 0); } return; }
-      if (e.repeat) return;
-      if (c === 'KeyH') S.act.toggleHold(); if (c === 'KeyU') S.act.unlock(); if (c === 'KeyT') S.act.tug(); if (c === 'KeyC') { if (S.phase >= 4) S.act.inject(); else S.act.aortogram('iliac'); }
-      if (c === 'KeyP') S.act.setPacing({ off: '120', 120: 'fast', fast: 'off' }[S.pacing]);
-    });
-    addEventListener('keyup', e => { const m = map[e.code]; if (m) { S.hold(m[0], 0); if (m[0] === 'deploy') S.hold('deployFast', 0); } });
-    addEventListener('blur', () => { for (const k of ['adv', 'rot', 'flex', 'deploy', 'wire', 'macro', 'deployFast', 'twirl', 'microHold']) S.hold(k, 0); });
-  }
-  // ---------- per-frame refresh ----------
-  setText(sel, v) { const e = typeof sel === 'string' ? $(sel) : sel; if (e && this.cache[sel] !== v) { this.cache[sel] = v; e.textContent = v; } }
-  setHTML(sel, v) { const e = $(sel); if (e && this.cache[sel] !== v) { this.cache[sel] = v; e.innerHTML = v; } }
-  refreshAll() { this.cache = {}; this.refresh(); }
+
+  // ================================================================ per-frame refresh (called about 15 times a second)
   refresh() {
-    const S = this.sim, d = S.dev, vi = S.viewInfo();
-    // stepper
-    document.querySelectorAll('.chip').forEach(c => { const n = +c.dataset.p; const cls = 'chip ' + (n < S.phase || S.finished ? 'done' : n === S.phase ? 'active' : 'locked') + (n === S.phase + 1 && !S.finished ? ' next' : ''); if (c.className !== cls) c.className = cls; if (n === S.phase + 1 && !S.finished) c.title = 'Tap to skip phase ' + S.phase + ' and go to phase ' + n; else c.removeAttribute('title'); });
-    { const sb = $('#btnSkip'); const txt = S.phase >= 9 ? 'Finish / show score \u25B6' : 'Skip phase \u25B6'; if (sb.textContent !== txt) sb.textContent = txt; sb.disabled = !!S.finished; const bb = $('#btnBack'); const bd = !!S.finished || S.phase <= 1; if (bb.disabled !== bd) bb.disabled = bd; const bl = S.phase <= 1 ? 'Previous phase (not available in phase 1)' : `Go back to phase ${S.phase - 1}`; if (bb.getAttribute('aria-label') !== bl) { bb.setAttribute('aria-label', bl); bb.title = S.phase <= 1 ? 'Already at the first phase' : `Go back to phase ${S.phase - 1}: ${PHASES[S.phase - 2].name} (not a miss; earlier misses stay on the score sheet)`; } }
-    const P = PHASES[S.phase - 1];
-    this.setText('#phaseName', `Phase ${S.phase} of 9 - ${P.name}`);
-    this.setText('#coachText', S.coach);
-    this.setText('#note', S.note);
-    // contextual actions
-    const acts = [];
-    if (S.phase === 2) acts.push(['Confirm rotation set', 'confirmRotation']);
-    if (S.phase === 4) { acts.push(['Confirm commissure alignment', 'confirmAlign']); acts.push(['Skip alignment check', 'skipAlign', S.p4Ready() ? 'act skip attn' : 'act skip']); }
-    if (S.phase === 6) acts.push(['Confirm 3-cusp check', 'confirmSecondView']);
-    if (S.phase === 6 && S.dev.locked) acts.push(['Unlock 80% lock (U)', 'unlock', S.chk.secondView ? 'act attn' : 'act']);
-    const key = acts.map(a => a[0] + (a[2] || '')).join('|');
-    if (this.cache.actKey !== key) { this.cache.actKey = key; const A = $('#actions'); A.innerHTML = ''; acts.forEach(([t, fn, cl]) => { const b = el('button', { class: cl || 'act' }, t); b.onclick = () => S.act[fn](); A.appendChild(b); }); }
-    // fx banner
-    const fb = $('#fxbanner'); if (S.fx) { fb.hidden = false; this.setText(fb, 'FLUORO PROBLEM: ' + S.fx.fluoro + ' - ' + 'retrying…'); } else if (!fb.hidden) fb.hidden = true;
-    // readouts
-    this.setText('#carmRO', `${fmtLao(S.carm.lao)} / ${fmtCra(S.carm.cra)}`);
-    this.setText('#flexTxt', `${(d.flex * 100).toFixed(0)}%` + (this.views.overlay.guides ? `  target ${(S.reqFlex * 100 || 0).toFixed(0)}%` : ''));
-    $('#gFlex').style.width = (d.flex * 100) + '%'; const gr = $('#gReq'); gr.style.display = this.views.overlay.guides ? '' : 'none'; gr.style.left = ((S.reqFlex || 0) * 100) + '%';
-    this.setText('#resTxt', S.pf.resist.toFixed(2) + (S.pf.resist > 0.8 ? '  HIGH' : ''));
-    $('#gRes').style.width = clamp(S.pf.resist / 2 * 100, 0, 100) + '%'; $('#gRes').style.background = S.pf.resist > 0.8 ? '#ff6b57' : '#4c8dff';
-    $('#gTq').style.width = clamp(Math.abs(d.twist) / 255 * 100, 0, 100) + '%'; $('#gTq').style.background = Math.abs(d.twist) > 190 ? '#ff6b57' : '#4c8dff';
-    // wire card
-    const hb = $('#bHold'); this.setText(hb, S.wire.hold ? 'Wire: FIXED (held)' : 'Wire: FREE - tap to fix'); hb.classList.toggle('warn', !S.wire.hold);
-    this.setText('#pTxt', `${Math.round(S.press * 100)}%`); this.setText('#wTxt', `${Math.round(S.wtens * 100)}%`);
-    const g = this.views.overlay.guides; [['#pBand', 40, 60], ['#wBand', 20, 40]].forEach(([id, a, b]) => { const e = $(id); e.style.display = g ? '' : 'none'; e.style.left = `calc(${a}% + 4px)`; e.style.width = `calc(${b - a}% - 8px)`; });
-    this.setText('#pacTxt', S.pacing === 'off' ? 'off' : S.pacing === '120' ? '~120 bpm' : 'rapid');
-    document.querySelectorAll('#pacRow button').forEach(b => b.classList.toggle('on', b.dataset.pm === S.pacing));
-    // imaging card
-    this.setText('#preN', `${S.flags.preclose}/2`);
-    $('#bRmWire').disabled = !(S.phase === 9 && S.flags.aortogram && !S.flags.wireRemoved);
-    $('#bPre').disabled = !(S.phase === 9 && S.flags.wireRemoved && S.flags.preclose < 2);
-    $('#bHemo').disabled = !(S.phase === 9 && S.flags.wireRemoved);
-    $('#bAorto').disabled = !(S.phase === 9 || (S.phase === 8 && d.released));
-    { const bi = $('#bInject'); bi.disabled = S.phase < 4; bi.classList.toggle('flash', !!(S.contrast.root)); bi.innerHTML = S.phase < 4 ? 'Contrast<span class="pt"> (pigtail from phase 4)</span>' : 'Inject contrast<span class="pt"> (pigtail)</span>'; bi.title = 'Brief contrast puff from the pigtail in the NCC (phases 4-9). Shortcut: C'; }
-    $('#bIliac').disabled = !(S.phase === 1 || S.phase === 9 || S.phase === 8);
-    // handle
-    const rot = document.getElementById('wheelRot'); const a = d.f * 1800; rot.setAttribute('transform', `rotate(${a})`);
-    document.getElementById('microRot').setAttribute('transform', `rotate(${(d.retractMm || 0) * 40})`);
-    { const rc = (S.phase === 5 || S.phase === 6) && d.f > 0.02; for (const id of ['#hMuM', '#hMuP', '#muM', '#muP', '#micro']) { const e = $(id); e.classList.toggle('dim', !rc); } }
-    const bx = d.f * (this.fillMax || 360); $('#fillBar').setAttribute('width', bx); $('#caret').setAttribute('transform', `translate(${bx} 0)`);
-    $('#lockBody').setAttribute('fill', d.locked ? '#8a1020' : '#1e5a36'); $('#lockShackle').setAttribute('stroke', d.locked ? '#8a1020' : '#1e5a36'); $('#lockShackle').setAttribute('d', d.locked ? 'M-5 8 v-4 a5 5 0 0 1 10 0 v4' : 'M-5 8 v-4 a5 5 0 0 1 10 0 v-1');
-    const ms = S.macroState(); const mc = ms === 'ready'; for (const id of ['#mac1', '#mac2']) { $(id).setAttribute('fill', mc ? '#3fd28c' : ms === 'locked' ? '#6b4a22' : 'url(#hgMacro)'); $(id).setAttribute('stroke', ms === 'locked' ? '#b8803a' : '#dbe6ff'); $(id).setAttribute('opacity', ms === 'ready' || ms === 'closed' ? 1 : ms === 'locked' ? 0.8 : 0.55); }
-    this.setText('#mac1t', ms === 'locked' ? 'locked: pull back' : ms === 'closed' ? 'closed' : 'close nosecone'); this.setText('#tMacro2', ms === 'ready' ? 'READY: close nosecone' : ms === 'closed' ? 'nosecone closed' : ms === 'locked' ? 'locked: descending aorta' : 'nosecone, after release');
-    { const hb = $('#hMacro'); this.setText('#hMacro', ms === 'locked' ? 'Macro slide: LOCKED - withdraw the open system into the descending aorta first' : ms === 'ready' ? 'Macro slide: READY - hold to close the nosecone' : ms === 'closed' ? 'Macro slide: nosecone closed' : 'Macro slide: close nosecone (after release)'); hb.classList.toggle('dim', ms === 'locked' || ms === 'off'); hb.classList.toggle('attn', ms === 'ready'); hb.setAttribute('aria-disabled', ms === 'ready' ? 'false' : 'true'); hb.dataset.macro = ms; }
-    this.setText('#fTxt', `deployed ${Math.round(d.f * 100)}% - ${(d.retractMm || 0).toFixed(1)} mm - ${(d.turns || 0).toFixed(1)} turns${d.f > 0.8 ? ' (gray zone)' : ''}`);
-    { const fe = d.feel || { feel: 0, zone: 'free', n: 0 }; const zn = { free: 'free', light: 'light', firm: 'firm - resistance rising', lock: 'at the lock - last chance to recapture', gray: 'no recapture past the lock' }[fe.zone];
-      this.setText('#feelTxt', `recapture feel: ${zn}${d.hungN || d.hungL ? ' | frame hung up - may jump' : ''}`); $('#gFeel').style.width = Math.round(fe.feel * 100) + '%'; $('#gFeel').style.background = fe.feel > 0.75 ? '#ff6b57' : fe.feel > 0.45 ? '#ffd24a' : '#4c8dff'; }
-    const sp = Math.max(0, S.v.speed || 0); const lim = (d.f < 0.8 ? PH.CONSTANTS.safeSpeedMmS : PH.CONSTANTS.safeSpeedPost80MmS) / PH.CONSTANTS.capsuleTravelMm;
-    this.setText('#spdTxt', `wheel speed: ${sp < 0.005 ? 'stopped' : sp <= lim ? 'slow - good' : 'TOO FAST'}`);
-    $('#gSpd').style.width = clamp(sp / 0.25 * 100, 0, 100) + '%'; $('#gSpd').style.background = sp > lim ? '#ff6b57' : '#4c8dff';
-    const sl = this.handleRef.sl; if (!this.sliderDown) sl.value = Math.round(d.f * 100);
-    { const ph = S.phase, on = ph >= 5 && ph <= 7; $('#mHoldDep').disabled = !on; $('#mTapDep').disabled = !on; $('#mHoldRes').disabled = ph < 5 || ph > 6; $('#mTapRes').disabled = ph < 5 || ph > 6; $('#mUnlock').disabled = !d.locked; $('#mUnlock').classList.toggle('attn', d.locked && S.chk.secondView);
-      { const sp2 = Math.max(0, S.v.speed || 0), lim2 = (d.f < 0.8 ? PH.CONSTANTS.safeSpeedMmS : PH.CONSTANTS.safeSpeedPost80MmS) / PH.CONSTANTS.capsuleTravelMm; this.setText('#mdTxt', `deployed ${Math.round(d.f * 100)}% - ${(d.retractMm || 0).toFixed(1)} mm${d.locked ? ' - LOCK' : ''}\n${sp2 < 0.005 ? 'stopped' : sp2 <= lim2 ? 'slow - good' : 'TOO FAST'}`); } }
-    $('#hMacro').disabled = !(S.phase === 8 && d.released); $('#hUnlock').disabled = !d.locked; $('#hUnlock').classList.toggle('attn', d.locked && S.chk.secondView);
-    $('#hRes').disabled = S.phase < 5 || S.phase > 6; $('#hDep').disabled = S.phase < 5 || S.phase > 7; $('#hDepF').disabled = S.phase < 5 || S.phase > 7;
-    // keep sticky top height var for debugging
+    const S = this.sim, d = S.dev, vi = S.viewInfo(), G = guide(S), n = G.now, guided = this.mode === 'guided', gs = this.g; this.cur = n;
+    this.stEls.forEach((e, i) => { const p = i + 1, done = p < S.phase || S.finished; set(e, 'cls', 'st' + (done ? ' done' : p === S.phase ? ' cur' : '')); if (p === S.phase && !S.finished) { const k = G.checks.length ? G.checks.filter(c => c.ok).length / G.checks.length : 0; set(e.firstChild.firstChild, '$width', Math.round(Math.max(8, 100 * (k + (n && n.progress ? n.progress : 0) / Math.max(1, G.checks.length)))) + '%'); e.setAttribute('aria-current', 'step'); } else { e.removeAttribute('aria-current'); set(e.firstChild.firstChild, '$width', done ? '100%' : '0%'); } });
+    set($('#stepNow'), 'text', this.root.dataset.screen === 'bench' ? 'The valve, up close' : `${S.phase}/9  ${innerWidth < 520 ? G.step.short : G.step.name}`); set($('#btnBack'), 'dis', S.phase <= 1 || S.finished); if (this.root.dataset.screen !== 'case') return;
+    set(gs.step, 'text', `Step ${S.phase} of 9`); set(gs.count, 'text', G.step.name); const text = S.finished ? 'Case finished.' : guided ? (n ? n.text : '') : G.step.goal; set(gs.now, 'text', text); tog(gs.now, 'bad', guided && n && (n.problem || /^Too /.test(n.text)));
+    const pr = guided && n && n.progress != null && !this.demoOff; set(gs.prog, 'hid', !pr); if (pr) set(gs.bar, '$width', Math.round(n.progress * 100) + '%'); set(gs.watch, 'hid', !this.demo.on); set(gs.help, 'hid', this.demo.on || S.finished); set($('#gShow'), 'text', guided ? 'Show me' : 'Hint'); set(gs.whyB, 'hid', !guided);
+    set(gs.whyT, 'hid', !(this.whyOpen && guided && n)); if (n) set(gs.whyT, 'text', n.why); set(gs.whyB, 'aria-expanded', this.whyOpen ? 'true' : 'false'); tog(gs.whyB, 'on', this.whyOpen);
+    this.layoutDock(n); set(this.allBtn, 'hid', !guided); set(this.allBtn, 'text', this.allControls ? 'Fewer controls' : 'All controls'); set(this.skipBtn, 'text', S.phase >= 9 ? 'Finish and see the score' : 'Skip this step'); set(this.skipBtn, 'dis', S.finished);
+    if (n) { set(this.main, 'text', n.view && n.button ? VIEWS[n.view].name : n.button || ''); tog(this.main, 'ghost', this.demo.on && (this.demo.using === 'tap' || this.demo.using === 'lock')); }
+    const ck = G.checks.map(c => c.id + c.ok + (n && c.id === n.id)).join(); if (ck !== this.ckKey || guided !== this.ckG) { this.ckKey = ck; this.ckG = guided; this.checks.innerHTML = G.checks.map(c => `<li class="${c.ok ? 'ok' : n && c.id === n.id ? 'cur' : ''}"><i>✓</i>${c.label}${c.optional && !c.ok ? ' <span style="color:var(--ink3);font-weight:500">(optional)</span>' : ''}</li>`).join(''); }
+    // image chips and messages
+    const flat = S.phase >= 4 && S.phase <= 8 && this.views.rootMode, vn = vi.cuspOverlap ? 'Cusp overlap' : vi.threeCusp ? '3-cusp' : ''; set($('#hudView'), 'html', `${fmtLao(S.carm.lao)} · ${fmtCra(S.carm.cra)}` + (flat ? (vi.edgeOn ? ` <b>${vn || 'Annulus flat'} ✓</b>` : ` <em>tilt ${deg(vi.err)}</em>`) : ''));
+    if (S.fx) this.toast(S.fx.fluoro, true); else this.toast(S.note && !(guided && n && S.note === n.text) ? S.note : (this.toastH && this.toastT && !S.note ? this.toastT : ''));
+    set($('#btnContrast'), 'hid', S.finished || (guided && n && (n.action === 'iliac' || n.action === 'aorto')) || (S.phase > 1 && S.phase < 4) || S.wire.removed); set($('#btnContrast span'), 'text', S.phase < 4 ? 'Iliac angiogram' : 'Contrast');
+    for (const w of this.shown || []) if (w.update) w.update(n);
+    const q = Math.floor((d.turns || 0) * 9); if (q !== this.tickQ) { if (this.tickQ != null && S.phase >= 5 && S.phase <= 7) this.beep('tick'); this.tickQ = q; }
   }
-  // ---------- score sheet ----------
+
+  // ================================================================ controls
+  wShaft() {
+    const S = this.sim, e = el('div', 'w w-shaft', `<div class="row"><button type="button" data-a="adv">Advance</button><button type="button" data-a="wd">Pull back</button></div><div class="mid"><span>inner wall</span><div class="trk" title="Where the capsule is in the vessel"><b></b></div><span>outer wall</span></div>
+      <div class="solo"><div class="lab"><span>Wire tension (keeps the capsule central)</span><span data-t></span></div><div class="sl"><span class="band"></span><input type="range" min="0" max="100" aria-label="Wire tension while tracking"></div></div><div class="solo row"><button type="button" data-a="tw">Slow twist: on</button><button type="button" data-a="fast">Fast: off</button></div>`);
+    const a = $('[data-a=adv]', e), w = $('[data-a=wd]', e), dot = $('.trk b', e), sl = $('input', e), band = $('.band', e), tx = $('[data-t]', e), tw = $('[data-a=tw]', e), fa = $('[data-a=fast]', e); let twist = true, fast = false;
+    const ext = () => ({ twirl: (S.phase === 1 || S.phase === 8) && twist ? 1 : 0, fast: fast && !S.cfg.assist ? 1 : 0 }); this.holdIn(a, { adv: 1 }, ext); this.holdIn(w, { adv: -1 }, ext); sl.oninput = () => S.act.tension(sl.value / 100); tw.onclick = () => { twist = !twist; tw.textContent = 'Slow twist: ' + (twist ? 'on' : 'off'); }; fa.onclick = () => { fast = !fast; fa.textContent = 'Fast: ' + (fast ? 'on' : 'off'); };
+    return { el: e, update: (n) => { const back = n ? n.control === 'withdraw' || (n.both && (S.phase === 5 ? S.sysZ() > S.startZ() + 1 : S.chk.crossed && S.sysZ() > 1.5)) : S.phase === 8, solo = this.mode !== 'guided'; tog(a, 'go', !back); tog(w, 'go', back); set(a, 'text', solo ? 'Advance' : back ? 'Advance' : 'Hold to advance'); set(w, 'text', back && !solo ? 'Hold to pull back' : 'Pull back'); set(dot, '$left', clamp(50 + S.dev.lat * 6.5, 4, 96) + '%'); $$('.solo', e).forEach(x => set(x, 'hid', !solo)); if (solo) { if (document.activeElement !== sl || !this.sliding) sl.value = S.dev.flex * 100; const r = (S.reqFlex || 0) * 100; set(band, '$left', clamp(r - 14, 0, 100) + '%'); set(band, '$width', '28%'); set(tx, 'text', S.pf.resist > 0.8 ? 'resistance' : ''); } tog(a, 'ghost', this.demo.on && S.input.adv > 0); tog(w, 'ghost', this.demo.on && S.input.adv < 0); } };
+  }
+  wRing() { // where the three markers sit in the vessel. Drag the ring or hold a button to turn the system
+    const S = this.sim, e = el('div', 'w w-ring', `<div class="rg"><svg viewBox="0 0 200 200" role="img" aria-label="Position of the three markers"><circle cx="100" cy="100" r="66" fill="none" stroke="#33415c" stroke-width="22"/><g data-z></g><g data-l font-size="12.5" font-weight="650" fill="#b4c0d0" text-anchor="middle"></g><g data-m></g><text x="100" y="97" text-anchor="middle" font-size="25" font-weight="750" fill="#f0f4fa" data-e></text><text x="100" y="115" text-anchor="middle" font-size="12.5" fill="#8493a8" data-e2>to go</text></svg><div class="side"><button type="button" data-a="l" aria-label="Turn left">⟲ Turn</button><button type="button" data-a="r" aria-label="Turn right">Turn ⟳</button></div></div>`);
+    const svg = $('svg', e), Z = $('[data-z]', e), L = $('[data-l]', e), M = $('[data-m]', e), T = $('[data-e]', e), NS = 'http://www.w3.org/2000/svg', dots = [0, 1, 2].map(() => { const c = document.createElementNS(NS, 'circle'); c.setAttribute('r', 10); c.setAttribute('fill', '#ff5d6c'); c.setAttribute('stroke', '#fff'); c.setAttribute('stroke-width', 2.5); M.appendChild(c); return c; });
+    // screen angle (deg, clockwise from the right) of the markers for a given roll. Step 2: inner curve on the left. Step 4: seen from the aorta, non-coronary cusp on the left
+    const ang = (roll) => (S.phase >= 4 ? [0, 120, 240].map(k => -(roll + k)) : S.markerPattern(roll).map(a => 180 + a)), sgn = () => { const r = S.dev.roll + S.dev.drift, a = ang(r)[0], b = ang(r + 1)[0]; return ((b - a + 540) % 360) - 180 > 0 ? 1 : -1; }; let dir = 0;
+    const turn = (k) => () => ({ rot: k * sgn() }); this.holdIn($('[data-a=l]', e), turn(-1)); this.holdIn($('[data-a=r]', e), turn(1));
+    let last = null; const pa = (ev) => { const b = svg.getBoundingClientRect(); return Math.atan2(ev.clientY - b.top - b.height / 2, ev.clientX - b.left - b.width / 2) * R2D; }; svg.addEventListener('pointerdown', ev => { ev.preventDefault(); this.demo.stop(); try { svg.setPointerCapture(ev.pointerId); } catch { } last = pa(ev); dir = sgn(); }); svg.addEventListener('pointermove', ev => { if (last == null) return; const a = pa(ev), dd = ((a - last + 540) % 360) - 180; last = a; S.act.rotateStep(clamp(dd * dir, -12, 12)); }); for (const t of ['pointerup', 'pointercancel']) svg.addEventListener(t, () => { last = null; }); svg.addEventListener('touchstart', ev => ev.preventDefault(), { passive: false });
+    const arc = (c, w) => { const p = (a) => [100 + 66 * Math.cos(a * D2R), 100 + 66 * Math.sin(a * D2R)].map(v => v.toFixed(1)).join(' '); return `<path d="M ${p(c - w)} A 66 66 0 0 1 ${p(c + w)}" fill="none" stroke="#2fb88a" stroke-width="22" stroke-linecap="round"/>`; }; let zk = '';
+    return { el: e, update: () => { const p4 = S.phase >= 4, err = p4 ? S.alignErr() : S.rotErr2(), ok = Math.abs(err) <= 12, k = p4 ? 'p4' : S.phase + ':' + Math.round(S.dev.s / 25); if (k !== zk) { zk = k; Z.innerHTML = ang(0).map(a => arc(a, 11)).join(''); L.innerHTML = p4 ? '<text x="20" y="22">NCC</text><text x="178" y="190" fill="#5bd67c">RCC</text><text x="178" y="22" fill="#c19bff">LCC</text>' : '<text x="14" y="16" text-anchor="start">Inner curve</text><text x="186" y="196" text-anchor="end">Outer curve</text>'; }
+      ang(S.dev.roll + S.dev.drift).forEach((a, i) => { set(dots[i], 'cx', (100 + 66 * Math.cos(a * D2R)).toFixed(1)); set(dots[i], 'cy', (100 + 66 * Math.sin(a * D2R)).toFixed(1)); }); set(T, 'text', ok ? '✓' : deg(err)); set(T, 'fill', ok ? '#5fe3b4' : '#f0f4fa'); set($('[data-e2]', e), 'text', ok ? `within ${deg(Math.max(1, err))}`.replace('-', '') : 'to go'); const want = -Math.sign(err) * sgn(); tog($('[data-a=r]', e), 'go', !ok && want > 0 && this.mode === 'guided'); tog($('[data-a=l]', e), 'go', !ok && want < 0 && this.mode === 'guided'); const lock = S.phase >= 5 && S.dev.f > 0.1; for (const b of $$('button', e)) set(b, 'dis', lock || S.phase === 9); } };
+  }
+  wCarm() { // C-arm: presets, plus a map of angles. On the green line the annulus is seen as a flat line
+    const S = this.sim, F = S.F, X = (lao) => (lao + 60) * 2, Y = (cra) => (40 - cra) * 2, e = el('div', 'w w-carm', `<div class="pre"></div><div class="mp"><svg class="map" viewBox="0 0 240 160" role="img" aria-label="Map of C-arm angles. Drag the dot."><g stroke="#1f2a3a" stroke-width="1"><path d="M120 0V160M0 80H240"/></g><g font-size="10.5" fill="#8493a8" font-weight="600"><text x="5" y="76">RAO</text><text x="212" y="76">LAO</text><text x="124" y="12">CRA</text><text x="124" y="155">CAU</text></g><path data-s fill="none" stroke="#2fb88a" stroke-width="4" stroke-linecap="round"/><g data-t></g><circle data-g r="7" fill="none" stroke="#fff" stroke-dasharray="3 3"/><circle data-c r="8" fill="#ffd75e" stroke="#0b0f15" stroke-width="2"/></svg><div class="pad"><button type="button" aria-label="Cranial">↑</button><button type="button" aria-label="Caudal">↓</button><button type="button" aria-label="Toward RAO">←</button><button type="button" aria-label="Toward LAO">→</button></div></div>`);
+    const flatCra = (lao) => Math.atan(-(F.n.x * Math.sin(lao * D2R) + F.n.z * Math.cos(lao * D2R)) / F.n.y) * R2D; { let p = ''; for (let l = -60; l <= 60; l += 3) { const c = flatCra(l); p += (p ? 'L' : 'M') + X(l).toFixed(1) + ' ' + Y(clamp(c, -44, 44)).toFixed(1); } $('[data-s]', e).setAttribute('d', p); }
+    const pre = $('.pre', e); this.preB = {}; for (const k of ['ap', 'arch', 'overlap', 'three']) { const v = VIEWS[k], b = el('button', '', `${v.name}<small>${v.sub || `${fmtLao(v.lao).replace(' 0', '')} ${v.cra ? fmtCra(v.cra) : ''}`}</small>`); b.type = 'button'; b.onclick = () => { this.demo.stop(); S.act.setCarm(v.lao, v.cra, false); }; pre.appendChild(b); this.preB[k] = b; }
+    const map = $('.map', e), go = (ev) => { const b = map.getBoundingClientRect(); let lao = (ev.clientX - b.left) / b.width * 120 - 60, cra = 40 - (ev.clientY - b.top) / b.height * 80; if (S.cfg.assist) { const t = [VIEWS.overlap.t, VIEWS.three.t].find(q => Math.hypot(q.lao - lao, q.cra - cra) < 8); if (t) { lao = t.lao; cra = t.cra; } else if (Math.abs(flatCra(lao) - cra) < 5) cra = flatCra(lao); } S.act.setCarm(lao, cra, false); }; let on = false;
+    map.addEventListener('pointerdown', ev => { ev.preventDefault(); this.demo.stop(); on = true; try { map.setPointerCapture(ev.pointerId); } catch { } go(ev); }); map.addEventListener('pointermove', ev => { if (on) go(ev); }); for (const t of ['pointerup', 'pointercancel']) map.addEventListener(t, () => { on = false; }); map.addEventListener('touchstart', ev => ev.preventDefault(), { passive: false });
+    $$('.pad button', e).forEach((b, i) => { const [x, y] = [[0, 1], [0, -1], [-1, 0], [1, 0]][i]; let iv; this.hold(b, () => { S.act.nudgeCarm(x, y); iv = setInterval(() => S.act.nudgeCarm(x, y), 120); }, () => clearInterval(iv)); });
+    const dot = $('[data-c]', e), gho = $('[data-g]', e), T = $('[data-t]', e); T.innerHTML = [['overlap', 'Cusp overlap', 'start', 12], ['three', '3-cusp', 'end', -12]].map(([k, t, a, dx]) => `<circle data-k="${k}" cx="${X(VIEWS[k].t.lao)}" cy="${Y(VIEWS[k].t.cra)}" r="10" fill="none" stroke="#5fe3b4" stroke-width="2.5"/><text x="${X(VIEWS[k].t.lao) + dx + 3}" y="${Y(VIEWS[k].t.cra) + 4}" text-anchor="${a}" font-size="11" font-weight="650" fill="#b4c0d0">${t}</text>`).join('');
+    return { el: e, update: (n) => { set(dot, 'cx', X(S.carm.lao).toFixed(1)); set(dot, 'cy', Y(S.carm.cra).toFixed(1)); const mv = Math.abs(S.carm.tLao - S.carm.lao) + Math.abs(S.carm.tCra - S.carm.cra) > 0.5; set(gho, 'visibility', mv ? 'visible' : 'hidden'); set(gho, 'cx', X(S.carm.tLao)); set(gho, 'cy', Y(S.carm.tCra)); set(T, 'visibility', S.phase >= 4 ? 'visible' : 'hidden'); const want = this.mode === 'guided' && n && n.view, v = want && VIEWS[want], far = v && Math.hypot(S.carm.tLao - v.lao, S.carm.tCra - v.cra) > 15; for (const k in this.preB) tog(this.preB[k], 'go', want === k && far); } };
+  }
+  wWire() {
+    const S = this.sim, e = el('div', 'w w-wire', `<div class="row"><button type="button" data-a="hold"></button></div><div class="row"><button type="button" data-a="out">Pull wire back</button><button type="button" data-a="in">Push wire in</button></div><div class="lab"><span>Wire tip in the ventricle</span><span data-w></span></div><div class="sl"><span class="band"></span><div style="position:absolute;left:0;right:0;top:13px;height:10px;border-radius:5px;border:1px solid var(--line)"></div><b data-p style="position:absolute;top:6px;width:24px;height:24px;margin-left:-12px;border-radius:50%;background:var(--ink)"></b></div>
+      <div class="lab"><span>Push on the system</span><span data-pt></span></div><div class="sl"><span class="band" style="left:40%;width:20%"></span><input data-s="press" type="range" min="0" max="100" aria-label="Forward pressure on the system"></div><div class="lab"><span>Tension on the wire</span><span data-tt></span></div><div class="sl"><span class="band" style="left:18%;width:24%"></span><input data-s="tens" type="range" min="0" max="100" aria-label="Wire tension while deploying"></div>
+      <div class="lab"><span>Pacing</span><span></span></div><div class="segrow"><button type="button" data-m="off">Off</button><button type="button" data-m="120">120</button><button type="button" data-m="fast">Rapid</button></div>`);
+    const q = (s) => $(s, e), h = q('[data-a=hold]'), P = q('[data-s=press]'), T = q('[data-s=tens]'); h.onclick = () => S.act.toggleHold(); this.holdIn(q('[data-a=in]'), { wire: 1 }); this.holdIn(q('[data-a=out]'), { wire: -1 }); P.oninput = () => S.act.setPress(P.value / 100); T.oninput = () => S.act.setWireTension(T.value / 100); $$('[data-m]', e).forEach(b => { b.onclick = () => S.act.setPacing(b.dataset.m); });
+    const pos = (z) => clamp((z - 18) / 66 * 100, 0, 100); q('.band').style.cssText = `left:${pos(38)}%;width:${pos(51) - pos(38)}%`;
+    return { el: e, update: () => { const g = S.wire.hold; set(h, 'text', g ? 'Wire: fixed' : 'Wire: loose. Tap to fix'); tog(h, 'go', !g); const z = S.wire.s - S.lm.ann; set(q('[data-p]'), '$left', pos(z) + '%'); set(q('[data-w]'), 'text', S.wire.removed ? 'out' : z > 66 ? 'near the apex' : S.wireMid() ? 'mid-ventricle' : z < 38 ? 'high' : 'deep'); if (document.activeElement !== P) P.value = S.press * 100; if (document.activeElement !== T) T.value = S.wtens * 100; set(q('[data-pt]'), 'text', S.press < 0.37 ? 'light' : S.press > 0.63 ? 'pushing' : 'neutral'); set(q('[data-tt]'), 'text', S.wtens < 0.15 ? 'slack' : S.wtens > 0.45 ? 'pulling' : 'light'); $$('[data-m]', e).forEach(b => tog(b, 'on', b.dataset.m === S.pacing)); { const simple = this.mode === 'guided' && !this.allControls; $$('.sl,.lab,.segrow', e).slice(2).forEach(x => set(x, 'hid', simple)); $$('.row', e).forEach(x => set(x, 'hid', simple)); } } };
+  }
+  wFront() { // front half of the handle: indicator window, lock button, deployment wheel. Drag the wheel down (with the arrow) to deploy, up to re-sheath
+    const S = this.sim, NR = 18, e = el('div', 'w w-front', `<svg viewBox="0 0 340 128" role="img" aria-label="Deployment wheel, lock button and indicator"><defs><linearGradient id="hb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fdfefe"/><stop offset=".5" stop-color="#e2e7ee"/><stop offset="1" stop-color="#a9b4c3"/></linearGradient><linearGradient id="hw" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#16386f"/><stop offset=".3" stop-color="#3f86e6"/><stop offset=".55" stop-color="#66a7fb"/><stop offset="1" stop-color="#143264"/></linearGradient><clipPath id="wc"><rect x="228" y="4" width="78" height="120" rx="12"/></clipPath></defs>
+      <path d="M2 64 C2 44 14 38 34 34 L150 22 C190 17 210 12 230 12 L340 20 V108 L230 116 C210 116 190 111 150 106 L34 94 C14 90 2 84 2 64Z" fill="url(#hb)"/><rect x="22" y="48" width="138" height="32" rx="16" fill="#c4ccd7"/><rect x="29" y="55" width="124" height="18" rx="5" fill="#fff"/><rect data-g x="128.200" y="55" width="24.800" height="18" rx="5" fill="#77808d"/><text x="78" y="93" font-size="9.500" text-anchor="middle" fill="#3d4a5c" font-weight="650">can go back</text><text x="141" y="93" font-size="9.500" text-anchor="middle" fill="#3d4a5c" font-weight="650">no return</text><path data-i d="M0 50 l6 -8 h-12z M-2 50 h4 v28 h-4z" fill="#1c5fc4"/>
+      <g data-lock style="cursor:pointer" role="button" tabindex="-1" aria-label="Lock button"><circle cx="184" cy="64" r="24" fill="transparent"/><circle data-lr cx="184" cy="64" r="15" fill="#fff" stroke="#9aa6b6" stroke-width="2"/><path data-li d="M179 63v-3.500a5 5 0 0 1 10 0V63 M177.500 63h13v8.500h-13z" fill="none" stroke="#6c7889" stroke-width="1.900" stroke-linejoin="round"/></g><path d="M212 38v44m-6 -8l6 9 6 -9" fill="none" stroke="#3d4a5c" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/>
+      <g data-wheel style="cursor:grab" clip-path="url(#wc)"><rect x="228" y="4" width="78" height="120" rx="12" fill="url(#hw)"/>${Array.from({ length: NR }, () => '<rect data-rib x="228" width="78" fill="#0d2b5c"/>').join('')}<rect x="228" y="4" width="78" height="120" rx="12" fill="none" stroke="#0d2348" stroke-width="2.500"/></g></svg>
+      <div class="row"><button type="button" data-a="res">Re-sheath</button><button type="button" data-a="dep" class="go">Hold to deploy</button></div><div class="spd"><div class="t"><b></b></div><span></span></div><div class="depths"><div class="dp" data-d="n">Non-coronary side<b>–</b></div><div class="dp" data-d="l">Left cusp side<b>–</b></div></div>`);
+    const q = (s) => $(s, e), svg = q('svg'), wh = q('[data-wheel]'), ribs = $$('[data-rib]', e), R = 60; let y0 = null;
+    wh.addEventListener('pointerdown', ev => { ev.preventDefault(); this.demo.stop(); y0 = ev.clientY; wh.style.cursor = 'grabbing'; try { wh.setPointerCapture(ev.pointerId); } catch { } }); wh.addEventListener('pointermove', ev => { if (y0 == null) return; const sc = svg.getBoundingClientRect().height / 128, l = ev.getCoalescedEvents ? ev.getCoalescedEvents() : []; for (const c of l.length ? l : [ev]) { const dy = (c.clientY - y0) / sc; y0 = c.clientY; if (dy) S.act.wheel(dy / 1250); } }); for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) wh.addEventListener(t, () => { y0 = null; wh.style.cursor = 'grab'; }); svg.addEventListener('touchstart', ev => ev.preventDefault(), { passive: false });
+    q('[data-lock]').addEventListener('click', () => S.act.lockToggle()); const dep = this.holdIn(q('[data-a=dep]'), () => ({ deploy: 1 }), () => ({ deployMed: S.phase === 5 && S.dev.f > 0.04 ? 1 : 0 })), res = this.holdIn(q('[data-a=res]'), { deploy: -1 }, () => ({ deployMed: 1 }));
+    const [bn, bl] = $$('.dp', e), cls = (h, lo) => (h >= lo - 0.05 && h <= DEPTH_MAX + 0.05 ? 'dp ok' : h >= lo - 0.8 && h <= DEPTH_MAX + 0.7 ? 'dp mid' : 'dp no');
+    return { el: e, update: (n) => { { const only = this.mode === 'guided' && !this.allControls && n && n.id === 'sides'; set(svg, '$display', only ? 'none' : 'block'); set(q('.row'), 'hid', only); set(q('.spd'), 'hid', only); } const d = S.dev, f = d.f, ph = S.phase, vi = S.viewInfo(), rot = f * 1250 / R * R2D; ribs.forEach((r, i) => { const a = (((i * 360 / NR + rot) % 360) + 360) % 360 - 90, c = Math.cos(a * D2R), vis = a > -90 && a < 90; set(r, 'visibility', vis ? 'visible' : 'hidden'); if (vis) { set(r, 'y', (64 + R * Math.sin(a * D2R) - 3.6 * c).toFixed(1)); set(r, 'height', (7.2 * c + 0.4).toFixed(1)); set(r, 'opacity', (0.35 + 0.4 * c).toFixed(2)); } });
+      set(q('[data-i]'), 'transform', `translate(${(29 + 124 * f).toFixed(1)} 0)`); const lk = d.locked; set(q('[data-lr]'), 'fill', lk ? '#ffd75e' : '#fff'); set(q('[data-lr]'), 'stroke', lk ? '#8a6a00' : '#9aa6b6'); set(q('[data-lr]'), 'stroke-width', lk && n && n.control === 'lock' ? 5 : 2); set(q('[data-li]'), 'stroke', lk ? '#4a3800' : '#6c7889');
+      const on = f > 0.06; set(bn, 'cls', on && f > 0.62 ? cls(d.h, NCC_MIN) : 'dp'); set($('b', bn), 'text', on ? d.h.toFixed(1) + ' mm' : '–'); const l = d.h - d.tilt, see = on && (vi.threeCusp || S.chk.secondView || d.released); set(bl, 'cls', see ? cls(l, LCC_MIN) : 'dp'); set($('b', bl), 'text', see ? l.toFixed(1) + ' mm' : on ? '3-cusp view' : '–'); set($('b', bl), '$font-size', see || !on ? '' : '15px');
+      const sp = Math.abs(S.v.speed || 0) * PH.CONSTANTS.capsuleTravelMm, lim = f < 0.8 ? PH.CONSTANTS.safeSpeedMmS : PH.CONSTANTS.safeSpeedPost80MmS; set(q('.spd .t b'), '$left', clamp(sp / lim * 50, 0, 98).toFixed(0) + '%'); set(q('.spd span'), 'text', sp < 0.15 ? `${Math.round(f * 100)}% open` : sp <= lim * 1.02 ? 'Good speed' : 'Too fast'); set(q('.spd span'), '$color', sp > lim * 1.02 ? 'var(--bad)' : '');
+      const back = n && n.control === 'wheelBack' && this.mode === 'guided'; set(dep, 'dis', ph < 5 || ph > 7 || lk); set(res, 'dis', ph < 5 || ph > 6 || f <= 0); tog(res, 'go', back); tog(dep, 'go', !back); set(res, 'text', back ? 'Hold to re-sheath' : 'Re-sheath'); tog(dep, 'ghost', this.demo.on && S.input.deploy > 0); tog(res, 'ghost', this.demo.on && S.input.deploy < 0); } };
+  }
+  wRear() { // back end of the handle: macro slide buttons and MICRO wheel
+    const S = this.sim, e = el('div', 'w w-rear', `<svg viewBox="0 0 340 128" role="img" aria-label="Macro slide buttons and MICRO wheel"><defs><linearGradient id="hb2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fdfefe"/><stop offset=".5" stop-color="#e2e7ee"/><stop offset="1" stop-color="#a9b4c3"/></linearGradient></defs><path d="M0 26 H176 V102 H0Z" fill="url(#hb2)"/><g data-s><path d="M184 30 C214 6 268 8 286 40 C294 56 294 72 286 88 C268 120 214 122 184 98Z" fill="url(#hb2)"/><rect x="292" y="56" width="26" height="16" rx="5" fill="#c9d2dd"/><rect data-b x="196" y="8" width="52" height="17" rx="8.500" fill="#3f86e6"/><rect data-b x="196" y="103" width="52" height="17" rx="8.500" fill="#3f86e6"/><rect data-mi x="244" y="36" width="22" height="56" rx="7" fill="#39424f"/><path d="M247 45h16M247 54h16M247 63h16M247 72h16M247 81h16" stroke="#687486" stroke-width="2.500"/><path d="M230 80V48m-5 7l5 -8 5 8" fill="none" stroke="#3d4a5c" stroke-width="2.400" stroke-linecap="round" stroke-linejoin="round"/></g><rect data-r x="176" y="40" width="8" height="48" fill="#8f9bab"/><g font-size="12.5" font-weight="650" fill="#3d4a5c"><text x="16" y="58" data-t1></text><text x="16" y="76" data-t2></text></g></svg><div class="row"><button type="button" data-a="mic">MICRO wheel</button><button type="button" data-a="mac" class="go">Macro slide</button></div>`);
+    const q = (s) => $(s, e), mac = this.holdIn(q('[data-a=mac]'), { macro: 1 }); let iv; const mic = this.hold(q('[data-a=mic]'), () => { S.act.microStep(0.12); iv = setInterval(() => S.act.microStep(0.12), 60); }, () => clearInterval(iv));
+    return { el: e, update: (n) => { const st = S.macroState(), g = S.dev.gap > 0; set(q('[data-s]'), 'transform', `translate(${(S.dev.released ? (1 - S.dev.macro) * 0 + S.dev.macro * 40 : 0).toFixed(1)} 0)`); set(q('[data-r]'), 'width', 8 + (S.dev.released ? S.dev.macro * 40 : 0)); set(q('[data-t1]'), 'text', g ? 'Turn the MICRO wheel' : 'Press both buttons'); set(q('[data-t2]'), 'text', g ? 'with the arrow' : 'and pull back'); $$('[data-b]', e).forEach(b => set(b, 'fill', n && n.control === 'macro' ? '#2fb88a' : '#3f86e6')); set(q('[data-mi]'), 'fill', g ? '#2fb88a' : '#39424f'); tog(mac, 'go', !g); tog(mic, 'go', g); set(mac, 'hid', g && this.mode === 'guided'); set(mic, 'hid', !g && this.mode === 'guided' && !this.allControls); set(mac, 'dis', st === 'closed'); set(mac, 'text', st === 'closed' ? 'Nosecone closed' : this.mode === 'guided' ? 'Hold macro slide' : 'Macro slide'); set(mic, 'text', this.mode === 'guided' ? 'Hold MICRO wheel' : 'MICRO wheel'); tog(mac, 'ghost', this.demo.on && S.input.macro); tog(mic, 'ghost', this.demo.on && this.demo.using === 'micro'); } };
+  }
+  wPics() {
+    const S = this.sim, e = el('div', 'w w-pics', `<div class="acts"></div>`), box = $('.acts', e), L = [['Iliac angiogram', () => S.act.aortogram('iliac'), () => S.phase === 1 || S.phase >= 8], ['Aortogram', () => S.act.aortogram('root'), () => S.phase === 9 || (S.phase === 8 && S.dev.released)], ['Take out wire and pigtail', () => S.act.removeWire(), () => S.phase === 9 && !S.flags.wireRemoved], ['Closure device', () => S.act.preclose(), () => S.phase === 9 && S.flags.preclose < 2], ['Check the bleeding has stopped', () => S.act.hemostasis(), () => S.phase === 9]].map(([t, fn, ok]) => { const b = el('button', '', t); b.type = 'button'; b.onclick = fn; box.appendChild(b); return [b, ok]; });
+    return { el: e, update: () => { for (const [b, ok] of L) set(b, 'dis', !ok()); set(L[3][0], 'text', `Closure device (${S.flags.preclose || 0} of 2 done)`); } };
+  }
+
+  // ================================================================ keyboard
+  bindKeys() {
+    const S = this.sim, map = { KeyW: ['adv', 1], KeyS: ['adv', -1], KeyQ: ['rot', 1], KeyE: ['rot', -1], KeyF: ['flex', 1], KeyG: ['flex', -1], KeyX: ['deploy', 1], KeyZ: ['deploy', -1], KeyI: ['wire', 1], KeyK: ['wire', -1], KeyM: ['macro', 1] }, off = () => { for (const k of ['adv', 'rot', 'flex', 'deploy', 'wire', 'macro', 'twirl', 'fast', 'deployFast', 'deployMed']) S.hold(k, 0); };
+    addEventListener('keydown', e => {
+      if (this.root.dataset.screen !== 'case' || !$('#modal').hidden || e.metaKey || e.ctrlKey || e.altKey || e.target.matches('input,select,textarea')) return; const c = e.code;
+      if (c.startsWith('Arrow')) { e.preventDefault(); this.demo.stop(); const st = e.shiftKey ? 5 : 1, m = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[c]; S.act.nudgeCarm(m[0] * st, m[1] * st); return; }
+      if (map[c]) { e.preventDefault(); if (e.repeat) return; this.demo.stop(); const [k, v] = map[c]; S.hold(k, v); if (k === 'adv') { S.hold('fast', e.shiftKey ? 1 : 0); S.hold('twirl', S.phase === 1 || S.phase === 8 ? 1 : 0); } if (k === 'deploy') S.hold('deployFast', e.shiftKey ? 1 : 0); return; } if (e.repeat) return;
+      if (c === 'KeyH') S.act.toggleHold(); if (c === 'KeyU') S.act.unlock(); if (c === 'KeyC') $('#btnContrast').click(); if (c === 'KeyV') { this.views.swap(); } if (c === 'KeyP') S.act.setPacing({ off: '120', 120: 'off', fast: 'off' }[S.pacing]); if (e.key === '?') this.openMenu();
+    });
+    addEventListener('keyup', e => { const m = map[e.code]; if (m) { S.hold(m[0], 0); if (m[0] === 'deploy') S.hold('deployFast', 0); if (m[0] === 'adv') { S.hold('twirl', 0); S.hold('fast', 0); } } }); addEventListener('blur', off); document.addEventListener('visibilitychange', () => { if (document.hidden) off(); });
+  }
+
+  // ================================================================ dialogs
+  openSheet(html, locked = false) { this.lastFocus = document.activeElement; this.sheetLocked = locked; const m = $('#modal'), s = $('#sheet'); s.innerHTML = html; m.hidden = false; s.scrollTop = 0; s.focus(); const x = $('[data-x]', s); if (x) x.onclick = () => this.closeSheet(); this.app.pause(true); return s; }
+  closeSheet() { const m = $('#modal'); if (m.hidden) return; m.hidden = true; this.app.pause(false); if (this.lastFocus && this.lastFocus.focus) this.lastFocus.focus({ preventScroll: true }); }
+  openMenu() {
+    const S = this.sim, O = this.views.overlay, sw = (id, on, t, d) => `<label class="opt"><span>${t}<small>${d}</small></span><input type="checkbox" class="sw" role="switch" id="${id}" ${on ? 'checked' : ''}></label>`, c = PH.countBySource(), meta = (n) => (document.querySelector(`meta[name=${n}]`) || {}).content || '';
+    const s = this.openSheet(`<div class="shead"><h2>Menu</h2><button class="icon" data-x aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <div class="btns"><button id="mResume" class="go" type="button">Back to the case</button><button id="mRestart" type="button">Restart the case</button><button id="mBench" type="button">Look at the valve</button></div>
+      <h3>Help</h3>${sw('mGuided', this.mode === 'guided', 'Guided', 'One instruction at a time, with help from the simulator. Off: every control, no hints, and you do everything yourself.')}${sw('mSound', this.sound, 'Sound', 'The clicks of the wheel and the lock')}
+      <h3>On the image</h3>${OVERLAYS.map(o => sw('ov-' + o.key, O[o.key], o.label, o.desc)).join('')}${sw('mInset', this.views.showInset, 'Small second image', 'Tap it to swap it with the large one')}
+      <h3>Case card</h3>${sw('mFast', S.cfg.finalFast, 'Rapid pacing at release', 'Off by default: this valve is normally released without rapid pacing')}<label class="opt"><span>Stiff wire<small>An extra-stiff wire tilts the valve a little more</small></span><select id="mStiff"><option value="1">Standard</option><option value="1.4" ${S.cfg.wireStiffness === 1.4 ? 'selected' : ''}>Extra stiff</option></select></label>
+      <h3>Keyboard</h3><div class="keys"><span><kbd>W</kbd> <kbd>S</kbd> advance, pull back</span><span><kbd>Q</kbd> <kbd>E</kbd> turn</span><span><kbd>X</kbd> <kbd>Z</kbd> deploy, re-sheath</span><span><kbd>U</kbd> lock button</span><span><kbd>M</kbd> macro slide</span><span><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> C-arm (Shift: 5°)</span><span><kbd>C</kbd> contrast</span><span><kbd>V</kbd> swap the images</span><span><kbd>H</kbd> hold the wire</span><span><kbd>I</kbd> <kbd>K</kbd> wire in, out</span><span><kbd>F</kbd> <kbd>G</kbd> wire tension</span><span><kbd>P</kbd> pacing</span></div>
+      <h3>What this model is based on</h3><p class="src" id="physNote">${PH.PHYSICS_NOTE} Of ${PH.describeConstants().length} numbers, ${c.IFU} come from the IFU, ${c['public source']} from other public sources, ${c['derived from published geometry']} are calculated from those, and ${c[PH.ESTIMATE]} are teaching estimates.</p>
+      <ul class="src" id="refList">${PH.REFERENCES.map(r => `<li><a href="${r.url}" target="_blank" rel="noopener">${r.title}</a>: ${r.what}</li>`).join('')}</ul><details><summary>All ${PH.describeConstants().length} numbers</summary><div id="allNums">${PH.describeConstants().map(k => `<p style="margin:3px 0"><b>${k.name}</b> = ${k.value} ${k.unit} – ${k.meaning}<span class="srcpill">${k.status === PH.ESTIMATE ? 'estimate' : k.status === 'IFU' ? 'IFU' : k.status === 'public source' ? 'public' : 'calculated'}</span></p>`).join('')}</div></details>
+      <p class="src">Build <b id="buildMarkSettings">${meta('navitor-build')}</b>, ${meta('navitor-built')}. If a colleague sees another build, reload the page.</p>`);
+    const q = (i) => $('#' + i, s); q('mResume').onclick = () => this.closeSheet(); q('mRestart').onclick = (e) => { if (S.phase > 1 && !e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to restart'; return; } this.closeSheet(); this.app.restart(); }; q('mBench').onclick = () => { this.closeSheet(); this.app.openBench(); };
+    q('mGuided').onchange = e => this.setMode(e.target.checked ? 'guided' : 'solo'); q('mSound').onchange = e => { this.sound = e.target.checked; store.set('sound', this.sound); this.beep('ok'); }; for (const o of OVERLAYS) q('ov-' + o.key).onchange = e => { O[o.key] = e.target.checked; saveOverlays(O); }; q('mInset').onchange = e => { this.views.showInset = e.target.checked; store.set('inset', e.target.checked); this.views.size(); }; q('mFast').onchange = e => S.act.setCard({ finalFast: e.target.checked }); q('mStiff').onchange = e => S.act.setCard({ wireStiffness: +e.target.value });
+  }
   showScore(sc) {
-    const S = this.sim;
-    const rows = sc.rows.map(r => `<tr><td><b>${r.title}</b></td><td class="${r.pass ? 'pass' : r.skipped ? 'miss skip' : 'miss'}">${r.pass ? 'PASS' : r.skipped ? 'SKIPPED' : 'MISS'}${r.major ? ' <span class="major">MAJOR</span>' : ''}</td><td>${r.result}${r.pass ? '' : `<div class="fb">&ldquo;${r.feedback}&rdquo;</div>`}</td></tr>`).join('');
-    $('#sheet').innerHTML = `<h2>Proctor sheet</h2><div style="color:#9fb6d6;font-size:12.5px">Navitor Vision 27 mm / FlexNav - unofficial training model - ${Math.round(S.time)} s case time</div>
-      <table id="scoreTable"><thead><tr><th>Section</th><th>Result</th><th>Detail and proctor feedback</th></tr></thead><tbody>${rows}</tbody></table>
-      ${sc.wentBack && sc.wentBack.length ? `<div id="backBox" class="skipbox backbox"><b>Went back (information only)</b><ul>${sc.wentBack.map(q => `<li>${q.text}</li>`).join('')}</ul></div>` : ''}
-      ${sc.skipped && sc.skipped.length ? `<div id="skippedBox" class="skipbox"><b>Skipped by learner</b><ul>${sc.skipped.map(q => `<li>${q.text}</li>`).join('')}</ul></div>` : ''}
-      <p id="overall"><b>Overall:</b> ${sc.overall}</p>
-      <div class="row"><button id="scRetry" class="primary big">Retry / reset case</button><button id="scClose">Close</button></div>`;
-    $('#scoreModal').hidden = false;
-    $('#scRetry').onclick = () => { S.reset(true); S.started = true; };
-    $('#scClose').onclick = () => { $('#scoreModal').hidden = true; };
+    const S = this.sim, k = sc.passed / sc.total, C = 2 * Math.PI * 38, min = Math.floor(S.time / 60), sec = String(Math.round(S.time % 60)).padStart(2, '0'); const best = Math.max(store.get('best', 0), sc.shown.length || sc.skipped.length ? 0 : sc.passed); store.set('best', best);
+    const head = sc.majors ? 'One major miss' : sc.passed === sc.total ? 'A clean case' : sc.shown.length + sc.skipped.length >= 6 ? 'Now try it yourself' : k >= 0.7 ? 'Nearly there' : 'Good start';
+    const s = this.openSheet(`<div class="shead"><h2>${head}</h2><button class="icon" data-x aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <div class="score"><svg class="ringp" viewBox="0 0 92 92"><circle cx="46" cy="46" r="38" fill="none" stroke="#243040" stroke-width="9"/><circle cx="46" cy="46" r="38" fill="none" stroke="${sc.majors ? '#ff8a7a' : '#5fe3b4'}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(C * k).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 46 46)"/><text x="46" y="53" text-anchor="middle" font-size="24" font-weight="750" fill="currentColor">${sc.passed}/${sc.total}</text></svg><p id="overall"><b>${this.mode === 'guided' ? 'Guided case' : 'On your own'}, ${min}:${sec}</b>${S.flags.pvl ? `Leak: ${S.flags.pvl}. ${S.flags.coronary.charAt(0).toUpperCase() + S.flags.coronary.slice(1)}.` : ''}${sc.shown.length ? ` Steps shown to you: ${sc.shown.map(q => q.phase).join(', ')}.` : ''}${sc.skipped.length ? ` Skipped: ${sc.skipped.map(q => q.phase).join(', ')}.` : ''}${best >= sc.total ? '' : best ? ` Best so far: ${best}/${sc.total}.` : ''}</p></div>
+      <div class="btns"><button id="scAgain" class="go" type="button">Do it again</button>${this.mode === 'guided' ? '<button id="scSolo" type="button">Try it on my own</button>' : ''}<button id="scPrint" type="button">Print or save</button></div>
+      <h3>What was checked</h3><ul class="rows" id="scoreRows">${sc.rows.slice().sort((a, b) => (a.pass - b.pass) || (!!b.major - !!a.major)).map(r => `<li class="${r.pass ? 'pass' : r.skipped || r.shown ? 'na' : 'miss'}" data-id="${r.id}"><i>${r.pass ? '✓' : r.skipped || r.shown ? '–' : '✕'}</i><div><b>${r.title}${r.major ? '<span class="major">MAJOR</span>' : ''}</b><span>${r.result}</span>${r.pass ? '' : `<p>${r.feedback}</p>`}</div></li>`).join('')}</ul>
+      ${sc.wentBack.length ? `<p class="src" id="backBox">${sc.wentBack.map(q => q.text).join(' ')}</p>` : ''}<p class="src">Unofficial training model. Not an Abbott product, not the Navitor IFU, not medical advice.</p>`);
+    $('#scAgain', s).onclick = () => { this.closeSheet(); this.app.restart(true); }; const b = $('#scSolo', s); if (b) b.onclick = () => { this.closeSheet(); this.setMode('solo'); this.app.restart(true); }; $('#scPrint', s).onclick = () => window.print();
   }
 }
+export { PARTS };

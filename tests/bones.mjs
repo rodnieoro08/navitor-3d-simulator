@@ -1,0 +1,13 @@
+// The X-ray sums the thickness of closed solids, so every bone surface must be watertight and face outward, and building them must not slow the start.
+import { pelvisAndFemurs, vertebra, hip } from '../src/bones.js';
+let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else fail++; console.log((c ? '  ok   ' : '  FAIL ') + m); };
+const t0 = performance.now(), parts = pelvisAndFemurs(), ms = performance.now() - t0;
+const check = (g) => { // open edges after merging points that coincide, and signed volume
+  const p = g.attributes.position, x = g.index.array, key = new Map(), id = []; for (let i = 0; i < p.count; i++) { const k = [p.getX(i), p.getY(i), p.getZ(i)].map(v => Math.round(v * 1e4)).join(); if (!key.has(k)) key.set(k, i); id.push(key.get(k)); }
+  const E = new Map(); let vol = 0; for (let i = 0; i < x.length; i += 3) { const t = [id[x[i]], id[x[i + 1]], id[x[i + 2]]]; if (t[0] === t[1] || t[1] === t[2] || t[2] === t[0]) continue; for (let k = 0; k < 3; k++) { const e = t[k] + ',' + t[(k + 1) % 3]; E.set(e, (E.get(e) || 0) + 1); } const [a, b, c] = t.map(q => [p.getX(q), p.getY(q), p.getZ(q)]); vol += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6; }
+  let open = 0; for (const [k, n] of E) { const [a, b] = k.split(','); if ((E.get(b + ',' + a) || 0) !== n) open++; } return { open, vol }; };
+const seen = new Set(); let i = 0; for (const [g, mu, m] of parts) { if (seen.has(g)) continue; seen.add(g); const { open, vol } = check(g); ok(open === 0 && vol > 0, `bone surface ${++i} (${mu > 0 ? 'outer' : 'marrow'}) is closed and faces outward: ${open} open edges, ${(vol / 1000).toFixed(0)} ml`); void m; }
+{ const { open, vol } = check(vertebra()); ok(open === 0 && vol > 1.8, `vertebral body is closed and faces outward: ${open} open edges`); }
+const shell = parts.filter(q => q[1] > 0).length, marrow = parts.filter(q => q[1] < 0).length; ok(marrow === 4 && shell === 5, 'two femurs and two hip bones have a dense shell round lighter marrow, the sacrum is one piece'); ok(parts.filter(q => q[1] < 0).every(q => { const o = parts.find(r => r[1] > 0 && r[2] === q[2] && r[1] > -q[1]); return !!o; }), 'marrow is lighter than the shell, never less than nothing');
+{ let gaps = 0; for (let a = 0.15; a < 0.95; a += 0.1) for (const [x, y, z] of [[132, -412, 17], [140, -371, -9], [122, -343, -48], [84, -343, -82]]) if (hip(94 + (x - 94) * a, -446 + (y + 446) * a, -30 + (z + 30) * a) > 0) gaps++; ok(!gaps, `the wing of the hip bone is a continuous plate from the socket to the crest: ${gaps} gaps`); }
+ok(ms < 1200, `built in ${ms.toFixed(0)} ms`); console.log(`bones: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

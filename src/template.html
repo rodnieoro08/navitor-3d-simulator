@@ -8,67 +8,64 @@
 <meta name="navitor-built" content="/*BUILT*/">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Navitor Vision TAVI simulator - unofficial teaching model</title>
+<meta name="theme-color" content="#0b0f15">
+<title>TAVI trainer - unofficial Navitor Vision teaching model</title>
+<meta name="description" content="Practise a TAVI one step at a time, with an X-ray view and a 3D view. Unofficial training model of the Navitor Vision valve. Not an Abbott product, not medical advice.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="TAVI trainer (unofficial)">
+<meta property="og:description" content="Practise a TAVI one step at a time, with an X-ray view and a 3D view. Runs in the browser. Not an Abbott product, not medical advice.">
+<meta property="og:url" content="https://rodnieoro08.github.io/navitor-3d-simulator/">
+<meta property="og:image" content="https://rodnieoro08.github.io/navitor-3d-simulator/docs/v17-check-at-80.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="TAVI trainer">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2214%22 fill=%22%230b0f15%22/%3E%3Ccircle cx=%2232%22 cy=%2232%22 r=%2219%22 fill=%22none%22 stroke=%22%2333435f%22 stroke-width=%228%22/%3E%3Cg fill=%22none%22 stroke=%22%232fb88a%22 stroke-width=%228%22 stroke-linecap=%22round%22%3E%3Cpath d=%22M25.81 14.04A19 19 0 0 1 38.19 14.04%22/%3E%3Cpath d=%22M50.65 35.63A19 19 0 0 1 44.47 46.34%22/%3E%3Cpath d=%22M19.53 46.34A19 19 0 0 1 13.35 35.63%22/%3E%3C/g%3E%3Cg fill=%22%23ff5f67%22 stroke=%22%23fff%22 stroke-width=%222%22%3E%3Ccircle cx=%2232.00%22 cy=%2213.00%22 r=%225%22/%3E%3Ccircle cx=%2248.45%22 cy=%2241.50%22 r=%225%22/%3E%3Ccircle cx=%2215.55%22 cy=%2241.50%22 r=%225%22/%3E%3C/g%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="icon.png">
 <style>/*CSS*/</style>
 </head>
 <body>
-<div id="title" class="screen">
-  <div class="card">
-    <div class="tag">UNOFFICIAL TRAINING MODEL</div>
-    <h1>TAVI Cath-Lab Simulator</h1>
-    <p class="sub">One patient: severe aortic stenosis, 24 mm annulus. A 27 mm Navitor Vision-style self-expanding valve on a FlexNav-style delivery system, modelled from the published IFU dimensions.</p>
-    <div class="specrow"><span>48 mm stent, 9-cell inflow lattice</span><span>3 Vision markers at 3 mm</span><span>6.3 mm capsule, 15 F</span><span>3 mm target depth</span><span>2 re-sheaths max</span></div>
-    <ul class="legal">
-      <li><b>Unofficial training model only.</b> This is not an Abbott product and carries no Abbott logos or certification.</li>
-      <li><b>Not the Navitor IFU.</b> Always follow the current Instructions For Use and your proctor / local protocol.</li>
-      <li><b>Not medical advice.</b> Numbers, angles and failure behaviour are a simplified teaching model of one fictional patient.</li>
-      <li>Nothing here is graphic: a failed step shows as a fluoro problem plus a coaching line, then you retry.</li>
-    </ul>
-    <label class="ack"><input type="checkbox" id="ack"> <span>I understand this is an unofficial teaching simulator and not clinical guidance.</span></label>
-    <button id="startBtn" class="primary big" disabled>Start the case</button>
-    <p class="mini">Desktop: arrow keys move the C-arm, hold buttons or keys (W/S, Q/E, F/G, X/Z) for the system. Phone: same actions with on-screen buttons.</p>
-  </div>
-</div>
-
-<div id="app" hidden>
-  <div id="top">
-    <header id="hdr">
-      <div class="brand"><b>TAVI trainer</b><small>unofficial model</small></div>
-      <nav id="stepper" aria-label="Phases"></nav>
-      <div class="hdrctl">
-        <div class="seg" id="segMode"><button data-mode="fluoro" class="on">Fluoro</button><button data-mode="anat">Anatomy</button></div>
-        <div class="seg" id="segLock"><button data-lock="1" class="on">Locked C-arm</button><button data-lock="0">Free orbit</button></div>
-        <button id="btnOverlay" class="sm" title="Overlays menu" aria-haspopup="dialog" aria-expanded="false">Overlays: on &#9662;</button>
-        <button id="btnSettings" class="sm" title="Case card and settings">Settings</button>
-        <button id="btnSkip" class="sm skipph" title="Skip this phase and go to the next one (marked on the score sheet)">Skip phase &#9654;</button>
-        <button id="btnBack" class="sm backph" title="Go back to the previous phase" aria-label="Go back to the previous phase" disabled>&#9664; Back</button>
-        <button id="btnReset" class="sm warn" title="Restart the case">Reset</button>
-      </div>
-    </header>
-    <div id="coachbar">
-      <div id="coach"><span id="phaseName"></span><span id="coachText"></span></div>
-      <div id="note"></div>
-      <div id="actions"></div><button id="bInject" class="contrast" title="Brief contrast puff from the pigtail in the NCC (phases 4-9). Shortcut: C">Inject contrast (pigtail)</button>
+<noscript><p style="padding:24px;color:#f0f4fa">This trainer needs JavaScript. Please switch it on and reload the page.</p></noscript>
+<div id="app" data-screen="title" data-mode="guided">
+  <header id="bar">
+    <button id="btnBack" class="icon" aria-label="Previous step" disabled><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <nav id="stepper" aria-label="Steps"></nav>
+    <div id="stepNow" aria-hidden="true"></div>
+    <div class="seg" id="viewSeg" role="group" aria-label="Main image"><button data-v="flu" class="on">X-ray</button><button data-v="td">3D</button><button data-v="both" class="wide">Both</button></div>
+    <button id="btnMenu" class="icon" aria-label="Menu" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  </header>
+  <main id="main">
+    <section id="stage" aria-label="Image">
+      <canvas id="gl"></canvas><canvas id="ov"></canvas><div id="grab"></div>
+      <div id="hud"><span id="hudView" class="chip"></span><button id="hudFollow" class="chip act" hidden>Back to C-arm view</button></div>
+      <button id="pip" aria-label="Swap the two images"><span id="pipName">3D</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v13m0 0l-3-3m3 3l3-3M17 20V7m0 0l-3 3m3-3l3 3"/></svg></button>
+      <button id="btnContrast" class="pill" title="Puff of contrast (C)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 3l3 3M16.5 4.5l3 3M15 6l3 3-9 9-4 1 1-4 9-9zM5 19l-2 2"/></svg><span>Contrast</span></button>
+      <div id="partCard" hidden></div>
+      <div id="toast" role="status" aria-live="polite"></div>
+    </section>
+    <aside id="panel" aria-label="What to do now">
+      <div id="guide"></div>
+      <div id="dock"></div>
+      <div id="foot2"></div>
+      <div id="benchFoot" hidden><button type="button" class="go big" id="bClose">Done</button></div>
+    </aside>
+  </main>
+  <footer id="foot">Unofficial training model. Not an Abbott product<span class="lg">, not the Navitor IFU</span>, not medical advice. <span id="buildMark" title="Build marker">build /*BUILD*/</span></footer>
+  <div id="title">
+    <div class="tcard">
+      <p class="tag">Unofficial training model</p>
+      <h1>Practise a TAVI, one step at a time</h1>
+      <p class="lead">A 27 mm Navitor Vision valve on the FlexNav system, in a patient with severe aortic stenosis. You get one instruction at a time, and the simulator shows you how whenever you ask.</p>
+      <label class="ack"><input type="checkbox" id="ack"><span>I understand this is an unofficial teaching simulator. It is not an Abbott product, not the Navitor IFU and not medical advice. I will follow the current Instructions for Use and my local protocol.</span></label>
+      <div class="tbtns"><button id="startBtn" class="go big" disabled>Start guided case</button><button id="soloBtn" class="big" disabled>On my own</button></div>
+      <button id="exploreBtn" class="link">Just look at the valve</button>
+      <p class="mini">Already done before you start: predilatation, stiff wire in the ventricle, pigtail in the non-coronary sinus, pacing lead in place. Takes about 5 minutes.</p>
     </div>
-    <div id="viewtabs"><button data-vt="mon" class="on">Fluoro / monitor</button><button data-vt="td">3D view</button></div>
   </div>
-  <main id="grid">
-    <section id="monPanel" class="panel"><canvas id="mon"></canvas><canvas id="ov"></canvas>
-      <div class="zoombar"><button id="zOut" aria-label="Zoom out">-</button><button id="zIn" aria-label="Zoom in">+</button></div>
-      <div id="fxbanner" hidden></div></section>
-    <section id="tdPanel" class="panel"><canvas id="td"></canvas>
-      <div id="legend"></div><div id="partinfo"></div>
-      <div class="tdbtns"><button id="btnLabels" class="sm on" title="Show / hide the part labels" aria-pressed="true">Labels: on</button><button id="btnCut" class="sm cut">Cutaway: off</button></div></section>
-    <section id="ctrl"><div id="ctabs"></div><div id="ccards"></div></section>
-      <section id="handlePanel" class="panel"><div id="handleBox"></div></section>
-</main>
-  <footer id="foot">Unofficial training model &middot; Not an Abbott product &middot; Not the Navitor IFU &middot; Not medical advice &middot; <span id="buildMark" title="Build marker: if this differs from the latest release, hard-refresh">build /*BUILD*/</span></footer>
-  <div id="updBanner" hidden role="status"><span>A newer build is available.</span> <button id="updReload" class="sm primary">Reload now</button></div>
+  <div id="updBanner" hidden role="status"><span>A newer version is available.</span> <button id="updReload" class="go">Reload</button></div>
 </div>
-
-<div id="ovMenu" role="dialog" aria-label="Overlays" hidden></div>
-<div id="scoreModal" class="modal" hidden><div class="sheet" id="sheet"></div></div>
-<div id="settingsModal" class="modal" hidden><div class="sheet" id="settingsSheet"></div></div>
+<div id="modal" hidden><div id="sheet" role="dialog" aria-modal="true" tabindex="-1"></div></div>
 <script>/*JS*/</script>
 </body>
 </html>

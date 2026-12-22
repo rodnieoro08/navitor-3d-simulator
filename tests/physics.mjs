@@ -56,7 +56,7 @@ console.log('== hysteresis (deploy vs resheath) ==');
 console.log('== recapture feel only before the lock ==');
 { let prev = -1, mono = true; for (let f = 0.01; f <= 0.8; f += 0.01) { const x = P.resheathForce(P.mmFromFraction(f), P.mmFromFraction(f), true).feel; if (x < prev - 1e-9) mono = false; prev = x; }
   ok(mono, 'feel/resistance rises monotonically toward the lock'); const lo = P.resheathForce(P.mmFromFraction(0.1), P.mmFromFraction(0.1), true).feel, hi = P.resheathForce(P.mmFromFraction(0.78), P.mmFromFraction(0.78), true).feel;
-  ok(hi > lo + 0.4, `feel ${f2(lo)} at 10% -> ${f2(hi)} near the lock`); ok(P.resheathForce(41.6, 45, true).zone === 'gray', 'beyond the lock there is no recapture (gray zone)'); }
+  ok(hi > lo + 0.4, `feel ${f2(lo)} at 10% -> ${f2(hi)} near the lock`); ok(P.resheathForce(P.mmFromFraction(0.8), P.mmFromFraction(0.86), true).zone === 'gray', 'beyond the lock there is no recapture (gray zone)'); }
 
 console.log('== pacing reduces cardiac drag / motion ==');
 { ok(P.paceFactor('off') > P.paceFactor('120') && P.paceFactor('120') > P.paceFactor('fast'), `pace factors off ${P.paceFactor('off')} > 120 ${P.paceFactor('120')} > rapid ${P.paceFactor('fast')}`);
@@ -104,22 +104,22 @@ console.log('== depth drivers ==');
   const base = { stab: 1, lat: 0, tiltBase: 0.5, wireStiff: 1 }; ok(P.tiltTarget({ ...base, stab: 0.2 }) > P.tiltTarget(base) + 0.4, 'poor stability tilts the valve'); ok(P.tiltTarget({ ...base, wireStiff: 1.4 }) > P.tiltTarget(base), 'a stiffer wire adds tilt'); ok(P.tiltTarget({ ...base, lat: 3 }) > P.tiltTarget(base), 'lateral offset adds tilt'); }
 
 console.log('== stable control lands 3-4.5 mm (sim) ==');
-{ const F = buildFrame(), Pa = buildPaths(F); const one = (press, wt, stiff, mode) => { const s = new Sim(F, Pa); s.started = true; s.act.setCarm(0, 0); __sim.sim = s; if (stiff) s.cfg.wireStiffness = stiff; D.goPhase1(); D.goDesc(); D.setRotation(); D.goArch(); D.goCross(); D.alignAt(); s.act.setCarm(-30, -30); s.act.setPress(press); s.act.setWireTension(wt); D.deployTo(0.8); D.secondView(); s.act.unlock(); s.act.setPacing(mode); s.input = { deploy: 1 }; let g = 0; while (s.phase === 7 && g++ < 9000) s.update(1 / 30); s.input = {}; return s; };
+{ const F = buildFrame(), Pa = buildPaths(F); const one = (press, wt, stiff, mode, cfg = {}) => { const s = new Sim(F, Pa); Object.assign(s.cfg, cfg); s.started = true; s.act.setCarm(0, 0); __sim.sim = s; if (stiff) s.cfg.wireStiffness = stiff; D.goPhase1(); D.goDesc(); D.setRotation(); D.goArch(); D.goCross(); D.alignAt(); s.act.setCarm(-30, -30); s.act.setPress(press); s.act.setWireTension(wt); D.deployTo(0.8); D.secondView(); s.act.unlock(); s.act.setPacing(mode); s.input = { deploy: 1 }; let g = 0; while (s.phase === 7 && g++ < 9000) s.update(1 / 30); s.input = {}; return s; };
   const s = one(0.5, 0.3, 0, 'fast'); ok(s.flags.finalDepthNcc >= 3 && s.flags.finalDepthNcc <= 4.5 && s.flags.finalDepthLcc >= 3 && s.flags.finalDepthLcc <= 4.5, `slow wheel + forward pressure + slight wire pull: NCC ${f2(s.flags.finalDepthNcc)} / LCC ${f2(s.flags.finalDepthLcc)} mm`);
   const s2 = one(0.55, 0.35, 0, 'fast'); ok(s2.flags.finalDepthNcc >= 3 && s2.flags.finalDepthNcc <= 4.5 && s2.flags.finalDepthLcc >= 3, `slightly firmer pressure and pull still lands: ${f2(s2.flags.finalDepthNcc)} / ${f2(s2.flags.finalDepthLcc)} mm`);
-  const s3 = one(0.5, 0.3, 0, 'off'); ok(s3.flags.finalDepthNcc < s.flags.finalDepthNcc - 0.4, `unpaced final release pops it up (${f2(s3.flags.finalDepthNcc)} vs ${f2(s.flags.finalDepthNcc)} mm)`);
+  const s3 = one(0.5, 0.3, 0, 'off', { finalFast: true }); ok(s3.flags.finalDepthNcc < s.flags.finalDepthNcc - 0.4, `unpaced final release pops it up (${f2(s3.flags.finalDepthNcc)} vs ${f2(s.flags.finalDepthNcc)} mm)`);
   const s4 = one(0.5, 0.3, 1.4, 'fast'); ok(s4.dev.tilt > s.dev.tilt, `extra-stiff wire tilts the valve more (tilt ${f2(s4.dev.tilt)} vs ${f2(s.dev.tilt)})`);
   const a = one(0.5, 0.3, 0, 'fast'), b = one(0.5, 0.3, 0, 'fast'); ok(a.flags.finalDepthNcc === b.flags.finalDepthNcc && a.flags.finalDepthLcc === b.flags.finalDepthLcc, 'deterministic: identical runs give identical depths');
   const sq = (()=>{ const s = new Sim(F, Pa); s.started = true; s.act.setCarm(0,0); __sim.sim = s; D.goPhase1(); D.goDesc(); D.setRotation(); D.goArch(); D.goCross(); D.alignAt(); s.act.setCarm(-30,-30); D.press(); D.deployTo(0.5); return s; })();
   ok(Math.abs(sq.dev.retractMm - C.capsuleTravelMm * 0.5) < 0.3 && Math.abs(sq.dev.turns - C.wheelTurnsFull * 0.5) < 0.05, `wheel state in mm / turns: ${f2(sq.dev.retractMm)} mm = ${f2(sq.dev.turns)} turns at 50%`);
-  sq.act.wheelMm(2); D.up(1); ok(sq.dev.retractMm > 27.9, 'act.wheelMm moves the capsule by mm'); sq.act.wheelTurns(-0.5); D.up(1); ok(sq.dev.retractMm < 25.0, 'act.wheelTurns(-0.5) retracts the wheel back half a turn'); }
+  sq.act.wheelMm(2); D.up(1); ok(sq.dev.retractMm > 27.9, 'act.wheelMm moves the capsule by mm'); const r0 = sq.dev.retractMm; sq.act.wheelTurns(-0.5); D.up(1); ok(Math.abs(r0 - sq.dev.retractMm - C.capsuleTravelMm / 10) < 0.3, 'act.wheelTurns(-0.5) retracts the wheel back half a turn'); }
 
 console.log('== v16: published geometry, IFU rules ==');
 { const PUB = P.PUBLISHED, G = P.GEOMETRY;
   ok(PUB.stentHeightMm === 48 && PUB.commissureHeightMm === 24 && PUB.halfCellHeightMm === 8 && PUB.cuffHeightMm === 10 && PUB.aorticStentDiaMm === 44 && PUB.capsuleOdMm === 6.3 && PUB.markerHeightMm === 3 && PUB.maxResheaths === 2 && PUB.targetDepthMm === 3, 'published 27 mm Navitor Vision / FlexNav LG values are carried verbatim');
   ok(Math.abs(G.strutLen - Math.hypot(Math.PI * 13.5 / 9, 8)) < 1e-9, `strut length ${f2(G.strutLen)} mm from 9 cells on a 27 mm circumference with 8 mm half cells`);
   ok(G.stretchLower > 1.1 && G.stretchLower < 1.2 && Math.abs(G.lowerCrimp - 24 * G.stretchLower) < 1e-9, `inflow lattice stretches x${G.stretchLower.toFixed(3)} when crimped to the capsule bore`);
-  ok(Math.abs(C.capsuleTravelMm - (G.crimpLen + G.tabMm)) < 0.11 && C.capsuleTravelMm > 52 && C.capsuleTravelMm < 58, `capsule travel ${C.capsuleTravelMm} mm = crimped stent + tabs`);
+  ok(Math.abs(C.capsuleTravelMm - (G.crimpLen + G.tabMm)) < 0.11 && C.capsuleTravelMm > 55 && C.capsuleTravelMm < 62, `capsule travel ${C.capsuleTravelMm} mm = crimped stent + tabs`);
   ok(Math.abs(P.freeRadius(10) - 13.5) < 1e-9 && Math.abs(P.freeRadius(24) - 13.5) < 1e-9 && Math.abs(P.freeRadius(48) - 22) < 1e-9 && P.freeRadius(36) > 13.5 && P.freeRadius(36) < 22, 'free radius: 27 mm straight to the commissures, crown flares to 44 mm');
   ok(P.rampAt(2) === C.releaseRampMm && P.rampAt(G.crimpLen) < 2.5, 'inflow cells open over one crimped half cell; the crown springs open over a short travel');
   ok(P.meanExpansion(C.capsuleTravelMm) > 0.999, 'fully retracted capsule = fully open frame (tabs free)');
@@ -134,5 +134,8 @@ console.log('== v16: published geometry, IFU rules ==');
   ok(s.flags.recapAttempts === 3 && s.flags.resheathOverLimit === 1 && /IFU/.test(s.ev.filter(e => e.type === 'resheath').length ? 'IFU' : ''), `third re-sheath is recorded as over the IFU limit (attempts ${s.flags.recapAttempts}, over limit ${s.flags.resheathOverLimit})`);
   D.deployTo(0.8); D.secondView(); D.release('fast'); const sc = (await import('../src/scoring.js')).computeScore(s, true); const r = sc.rows.find(q => q.id === 'stop80');
   ok(r && !r.pass && /IFU limit 2/.test(r.result), 'proctor sheet: the 80% stop row fails with "Re-sheathed 3 times (IFU limit 2)": ' + (r && r.result)); }
+{ // the README lists every number with its source, so it must follow the code
+  const md = (await import('fs')).readFileSync(new URL('../README.md', import.meta.url), 'utf8'), from = { IFU: 'IFU', 'public source': 'public', 'derived from published geometry': 'calculated', [P.ESTIMATE]: 'estimate' };
+  const off = P.describeConstants().filter(k => !md.includes(`| ${k.name} | ${k.value} | ${k.unit} | ${k.meaning} | ${from[k.status]} |`)).map(k => k.name); ok(!off.length, 'README: the table of numbers matches the code ' + off.join(', ')); ok(P.REFERENCES.every(r => md.includes(r.url)), 'README: every public source is linked'); }
 console.log(`\nphysics: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

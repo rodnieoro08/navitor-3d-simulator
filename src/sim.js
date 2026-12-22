@@ -6,46 +6,48 @@ import { computeScore } from './scoring.js';
 import * as PH from './physics.js';
 
 const v_ph = (S) => S.v.ph;
+export const NCC_MIN = 3, LCC_MIN = 2.5, DEPTH_MAX = 4.5;    // mm below the annulus. IFU: about 3 mm, at the non-coronary cusp not less than 3 mm. The left cusp side always sits a little higher
 export const PHASES = [
-  { n: 1, name: 'Femoral entry', short: 'Entry' },
-  { n: 2, name: 'Descending aorta: set rotation', short: 'Rotation' },
-  { n: 3, name: 'Arch', short: 'Arch' },
-  { n: 4, name: 'Cross and centre', short: 'Cross' },
-  { n: 5, name: 'Cusp overlap: land the inflow', short: 'Land' },
-  { n: 6, name: 'Stop at 80%', short: '80%' },
-  { n: 7, name: 'Release', short: 'Release' },
-  { n: 8, name: 'Nosecone out', short: 'Out' },
-  { n: 9, name: 'Close', short: 'Close' },
+  { n: 1, name: 'Get in', short: 'Get in', goal: 'Take the system through the groin and round the calcified bend.' },
+  { n: 2, name: 'Set the rotation', short: 'Rotate', goal: 'Turn the valve so its posts will line up with the native commissures.' },
+  { n: 3, name: 'Round the arch', short: 'Arch', goal: 'Follow the wire round the arch and stay in the middle.' },
+  { n: 4, name: 'Cross the valve', short: 'Cross', goal: 'Cross, put the marker on the annulus and check the posts again.' },
+  { n: 5, name: 'Land the valve', short: 'Land', goal: 'Uncover the valve slowly and land it 3 mm below the annulus.' },
+  { n: 6, name: 'Check at 80%', short: 'Check', goal: 'Look at both sides before the point of no return.' },
+  { n: 7, name: 'Release', short: 'Release', goal: 'Finish the wheel slowly.' },
+  { n: 8, name: 'Take the system out', short: 'Out', goal: 'Check the tabs are free, pull back to the descending aorta, close the nosecone.' },
+  { n: 9, name: 'Check and close', short: 'Close', goal: 'Aortogram, wire out, close the artery.' },
 ];
+const LCASE = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 export const COACH = {
-  1: 'Over the 0.035 wire: hold the wire, advance with flex AND a slow twirl of the system and sheath together. Never force the calcified bend.',
-  2: 'Descending aorta: rotate (< 60 deg, never against resistance) until 2 Vision markers sit on the OUTER curve and 1 on the INNER curve, then confirm. Rotation can be lost in the arch - you will re-check it at the annulus.',
-  3: 'Arch: flex the capsule to follow the horizontal aorta and stay central on the wire. Do not ride the greater curve. Unflex once you are in the ascending aorta.',
-  4: 'Cross the valve holding the wire, centre the shaft in the ascending aorta, put the inner-shaft marker on the annular plane, and re-check commissure alignment in the cusp-overlap view.',
-  5: 'Cusp overlap, parallax gone: NCC alone on the left, pigtail at the NCC nadir. Watch only the NCC. Slow wheel, inflow first. Forward pressure on the system, a little pull on the wire. The wheel is never blocked here: skipped set-up (view, marker on the plane, centring, wire fixed) is scored and the valve lands where you leave it. At 80% the lock engages and you move on to phase 6 by yourself. (Resheathing? The MICRO wheel is for fine recapture only.)',
-  6: 'Lock engaged at 80%. Recapture still works (MICRO wheel = fine recapture only). Leave cusp overlap, apply the 3-cusp plan, kill parallax, read the LEFT cusp side (ignore the NCC), confirm both depths and the posts.',
-  7: 'Unlock and finish the wheel slowly - speed after 80% still matters. Use the pacing the case card asks for. Leaflets open, cuff seals.',
-  8: 'Keep the wire FIXED across the valve (it is the rail). Centre the OPEN nosecone and withdraw the whole system, nosecone still open, back through the valve and the arch into the descending aorta. Only there close the tip with the MACRO slide (not the deployment or MICRO wheel), then keep withdrawing out the iliac holding the wire.',
-  9: 'Completion aortogram (PVL, coronary fill, depth; the Inject contrast button counts once the valve is released), iliac/femoral angiogram, two preclose devices, then hemostasis. The case is not over at release.',
+  1: 'Hold the wire still and advance the system with a slow twist. Keep the capsule central with a little tension on the wire. Never force the calcified bend.',
+  2: 'In the descending aorta, level with the annulus: turn the system slowly, the short way, until 2 Vision markers sit on the inner curve and 1 on the outer curve. Then confirm. The arch can undo some of this, so you will check it again at the valve.',
+  3: 'Follow the wire round the arch. Keep a little tension on the wire so the capsule does not ride the outer curve, then ease it off in the ascending aorta.',
+  4: 'Hold the wire and cross the valve. Centre the shaft, put the inner-shaft marker on the annulus, and check the posts in the cusp-overlap view.',
+  5: 'Cusp-overlap view, annulus seen as a flat line. Turn the deployment wheel slowly in the direction of the arrow and watch the non-coronary side: aim for 3 mm. The wheel stops by itself at the 80% lock.',
+  6: 'The wheel has clicked into the lock at 80%. You can still re-sheath. Go to the 3-cusp view, check the depth on the left cusp side and the posts, then confirm.',
+  7: 'Lock released, so there is no way back. Finish the wheel slowly, in the direction of the arrow, until it clicks at the end.',
+  8: 'Keep the wire still. Check that the three tabs are free, then pull the open system back through the valve and round the arch into the descending aorta. Only there close the nosecone with the macro slide.',
+  9: 'Aortogram first: leak, coronaries, position. Then wire and pigtail out, a picture of the iliac, two closure devices, and check the bleeding has stopped.',
 };
 const FX_TEXT = {
-  force: ['Capsule buckles at the calcified plaque; shaft bows back.', 'Do not force it. Flex to follow the bend and add a slow rotation, then advance.'],
-  scrapePlaque: ['Capsule tip rides the plaque shelf; calcium shadow shifts.', 'You scraped the plaque. Match the flex to the bend before you reach the calcium.'],
-  kink: ['Sharp kink in the sheath, shaft stops transmitting.', 'Too much flex in the iliacs kinks the sheath. Unflex a little and advance gently.'],
-  wireLost: ['Wire tip drops out of the LV.', 'Never let the wire go. Hold it while the system moves. Re-cross and fix the wire.'],
-  hardRot: ['Shaft winds up and the markers jump.', 'That is rotation against resistance. Stop, back off, rotate the short way (< 60 deg) and slowly.'],
-  scrapeArch: ['System rides the greater curve of the arch; wire straightens.', 'Stay central on the wire. Flex earlier so the capsule follows the horizontal aorta.'],
-  apex: ['Wire tip is jammed at the LV apex; ectopy on the monitor.', 'Hold the wire when you cross. Pull it back to a soft curve in the LV.'],
-  frameCatch: ['Nosecone snags the valve frame; valve jolts.', 'Do not pull an off-centre nosecone back through the valve. Keep the wire fixed and advanced, flex to centre the open tip on the wire, then withdraw slowly. Close the nosecone later, in the descending aorta.'],
-  wirePulled: ['Wire comes back with the system; tip leaves the LV.', 'You pulled the wire with the system. Fix the wire, then withdraw.'],
-  closure: ['The angiogram shows the access site is not sealed yet.', 'Hemostasis needs both preclose devices and a clean angiogram first.'],
+  force: ['The capsule buckles against the calcium and the shaft bows.', 'Do not push through resistance. Keep the capsule central and add a slow twist, then advance.'],
+  scrapePlaque: ['The capsule tip rides over the calcium.', 'The capsule was not central. Adjust the wire tension before you reach the calcium.'],
+  kink: ['The sheath kinks and stops passing your push on.', 'Too much pull on the wire kinks the sheath. Ease the tension and advance gently.'],
+  wireLost: ['The wire tip drops out of the left ventricle.', 'Hold the wire whenever the system moves. Re-cross and fix it.'],
+  hardRot: ['The shaft winds up and the markers jump.', 'You kept turning the same way. Let the shaft unwind, then turn slowly the short way round.'],
+  scrapeArch: ['The system rides the outer curve of the arch.', 'Put a little tension on the wire earlier, so the capsule follows the middle of the arch.'],
+  apex: ['The wire tip is jammed in the apex and causes extra beats.', 'Hold the wire while you cross. Pull it back to a soft curve in the ventricle.'],
+  frameCatch: ['The nosecone catches the valve frame and the valve jolts.', 'The open tip was off-centre. Keep the wire in the ventricle, use its tension to centre the tip, then pull back slowly.'],
+  wirePulled: ['The wire comes back with the system and leaves the ventricle.', 'Fix the wire first, then pull the system back over it.'],
+  closure: ['The angiogram shows the artery is not sealed yet.', 'You need both closure devices and a clean angiogram first.'],
 };
 
 export class Sim {
   constructor(F, P) {
     this.F = F; this.P = P; this.path = P.path; this.lm = P.lm;
     this.listeners = [];
-    this.cfg = { finalFast: true, seed: CASE.seed };
+    this.cfg = { finalFast: false, assist: false, seed: CASE.seed };   // finalFast: case card asks for rapid pacing at release; assist: wire tension, pressure and wire hold are looked after (guided mode)
     this.reset(false);
   }
   on(fn) { this.listeners.push(fn); }
@@ -58,7 +60,7 @@ export class Sim {
     this.carm = { lao: 0, cra: 0, tLao: 0, tCra: 0 };
     this.input = {};
     this.dev = { s: lm.skin + 4, sd: lm.skin + 4, lat: 0, flex: 0, roll: 0, drift: 0, f: 0, macro: 0, locked: false, lockArmed: true, released: false, valveS: null,
-      h: 0, tilt: 0, bounce: 0, sealed: false, leafOpen: 0, twist: 0, shift: 0 };
+      h: 0, tilt: 0, bounce: 0, sealed: false, leafOpen: 0, twist: 0, shift: 0, gap: 0 };
     this.wire = { s: lm.ann + 58, hold: true, removed: false, tension: 0 };
     this.wireVer = 0;
     this.fx = null; this.fxPending = null;
@@ -71,8 +73,8 @@ export class Sim {
     this.tiltBase = 0.45 + 0.3 * r3;
     this.v = { ph: PH.createState(), tiltStab: 1, tiltLat: 0, sysFrozen: 0, biasFrozen: 0, extra: 0, tug: 0, tugT: 0, relExtra: 0, speed: 0, lastF: 0, stab: 0, bounceAmp: 0, touched: false, minF: 1, deepFlag: false, tugCount: 0, speedAt80: 0, maxSpeedPost80: 0, alignFrozen: null };
     this.pf = { scrapeM: 0, forceM: 0, kinkM: 0, hardM: 0, resist: 0 }; // meters
-    this.p4Hint = false; this.lastSkip = null;
-    this.chk = { crossed: false, centered: false, marker: false, alignOk: false, alignConfirmed: false, rot2: false, secondView: false, secondViewDepth: null };
+    this.p4Hint = false; this.lastSkip = null; this.startBias = 0; this.redo = false; this.releasedAt = null; this.wrongWheelAt = null;
+    this.chk = { crossed: false, centered: false, marker: false, alignOk: false, alignConfirmed: false, rot2: false, secondView: false, secondViewDepth: null, tabViews: [], tabs: false };
     this.ev = []; // event log for scoring
     this.flags = { major80: false, rotSetDesc: false, rotErrDesc: null, alignAtConfirm: null, alignFinal: null, pacingEarly: false, pacingWrong: false, pacingLeftOn: false, partialDeepRecapture: 0, fullRecapture: 0, partialHighRecapture: 0, tugs: 0, wheelWrong: 0, nosecWheelTry: 0, macroWrong: 0, wireNotHeld: 0, preAngio: false, iliacAngioEnd: false, aortogram: false, wireRemoved: false, preclose: 0, hemostasis: false, closureFail: 0, stabLow: false, unlockAt: null, finalDepthNcc: null, finalDepthLcc: null, finalAlign: null, pvl: null, coronary: null, pacingUsed: 'off', releasedFast: false, phase8Closed: false, prematureFast: false };
     this.contrast = {}; // name -> {t,max,dur}
@@ -92,17 +94,16 @@ export class Sim {
   rotErr2() { return wrap60(this.dev.roll); }
   // ---------- helpers ----------
   setCoach() {
-    let c = COACH[this.phase];
-    if (this.phase === 6) c = this.chk.secondView ? 'Both sides and the posts are confirmed in the 3-cusp view. Now press UNLOCK (the orange button, the lock on the handle, or the U key), then turn the deployment wheel CLOCKWISE slowly to 100%.' : COACH[6] + ' When it is confirmed, press UNLOCK (U) to carry on. Passing 80% without this check is a MAJOR miss.';
-    if (this.phase === 4 && this.p4Ready()) c = COACH[4] + ' Crossed, centred and on the plane: confirm the commissure alignment (recommended). You may also continue without it (press Skip alignment check, or just start the wheel): that is a scored miss on the alignment row.';
-    if (this.phase === 5 && (this.flags.alignSkipped || this.flags.skipNoCross || this.flags.skipNoCentre || this.flags.skipNoMarker)) { const m = []; if (this.flags.alignSkipped) m.push('the alignment re-check at the annulus'); if (this.flags.skipNoCross) m.push('crossing the valve'); if (this.flags.skipNoCentre) m.push('centring the shaft'); if (this.flags.skipNoMarker) m.push('putting the marker on the annular plane'); c = COACH[5] + ' NOTE: you skipped ' + m.join(', ') + ' - scored as a miss.' + ((this.flags.skipNoCross || this.flags.skipNoCentre || this.flags.skipNoMarker) ? ' Unsheathing is not blocked, but starting it before the valve is crossed, centred and the inner-shaft marker is on the annular plane (in the cusp-overlap view) lands the valve badly and is scored.' : ''); }
-    if (this.phase === 7) c = 'Unlocked - past the point of no return. Finish slowly: turn the deployment wheel clockwise (or hold Deploy slow, or drag the slider) up to 100%. Rapid pacing for the final release only if the case card says so. Speed after 80% still matters.';
+    let c = COACH[this.phase]; const F = this.flags, k = this.chk;
+    if (this.phase === 6) c = k.secondView ? 'Both sides and the posts are fine. Now pull the wire back to the middle of the ventricle, keep the system neutral, and press the lock button (U) to unlock.' : COACH[6] + ' Unlocking without this check is a major miss.';
+    if (this.phase === 4 && this.p4Ready()) c = 'Crossed, centred and on the annulus. Now check the post alignment and confirm it. You can continue without the alignment check, but that is a scored miss.';
+    if (this.phase === 5 && (F.alignSkipped || F.skipNoCross || F.skipNoCentre || F.skipNoMarker)) { const m = []; if (F.alignSkipped) m.push('the alignment check at the annulus'); if (F.skipNoCross) m.push('crossing the valve'); if (F.skipNoCentre) m.push('centring the shaft'); if (F.skipNoMarker) m.push('putting the marker on the annulus'); c = COACH[5] + ' You skipped ' + m.join(', ') + ', which is scored as a miss.' + ((F.skipNoCross || F.skipNoCentre || F.skipNoMarker) ? ' Deploying is not blocked, but the valve will land wherever the system is now.' : ''); }
     if (this.phase === 8) { const st = this.macroState();
-      if (st === 'locked') c = 'Release done. Keep the wire FIXED across the valve and centre the OPEN nosecone on it, then withdraw the whole system (nosecone still open) back through the valve and the arch into the descending aorta. The MACRO slide is locked until you are there.';
-      else if (st === 'ready') c = 'You are in the descending aorta, clear of the arch: now close the nosecone with the MACRO slide (hold it), then keep the wire fixed and withdraw out the iliac.';
-      else if (st === 'closed') c = 'Nosecone closed. Keep the wire fixed and withdraw the closed system out the iliac to the access site.'; }
-    if (this.lastSkip && this.lastSkip.to === this.phase && !this.finished) c += ` (Phase ${this.lastSkip.from} was skipped by you and is marked on the score sheet.)`;
-    if (this.lastBack && this.lastBack.to === this.phase && !this.finished) c += ` (You went back from phase ${this.lastBack.from}: not a miss, earlier misses stay on the score sheet.)`;
+      if (st === 'locked') c = 'Release done. Keep the wire still and check the three tabs are free. Then pull the open system, nosecone still open, back through the valve and round the arch into the descending aorta. The macro slide stays locked until you are there.';
+      else if (st === 'ready') c = 'You are in the descending aorta, clear of the arch. Now close the nosecone: hold the macro slide.';
+      else if (st === 'closed') c = 'Nosecone closed. Keep the wire still and pull the system out.'; }
+    if (this.lastSkip && this.lastSkip.to === this.phase && !this.finished) c += this.lastSkip.shown ? '' : ` (Step ${this.lastSkip.from} was skipped by you and is marked on the score sheet.)`;
+    if (this.lastBack && this.lastBack.to === this.phase && !this.finished) c += ` (You went back from step ${this.lastBack.from}. That is not a miss, but earlier misses stay on the score sheet.)`;
     this.coach = c;
   }
   say(t, secs = 5) { this.note = t; this.noteT = secs; this.emit('note', t); }
@@ -147,6 +148,10 @@ export class Sim {
     backPhase: () => this.backPhase(),
     finishNow: () => this.finishNow(),
     confirmSecondView: () => this.confirmSecondView(),
+    checkTabs: () => this.checkTabs(),
+    wireBack: () => { this.input.wireTo = Math.max(this.lm.ann + 46, this.dev.s + 14); },   // never back inside the nosecone
+    neutral: () => { this.press = 0.5; this.wtens = 0.3; },
+    tension: (x) => { if (!this.fx) this.dev.flex = clamp(x, 0, 1); },
     macroTry: () => this.macroTry(),
     aortogram: (where) => this.aortogram(where),
     inject: () => this.inject(),
@@ -158,75 +163,66 @@ export class Sim {
   rotate(deg) { // discrete rotation (used by tests and key taps)
     if (this.fx) return; const dt = 0.05; const rate = deg / dt; this.rotRate = 25; this.applyRotation(rate, dt, true); this.rotRate = 0; this.dev.twist *= 0.5;
   }
-  // MICRO wheel: fine control for RECAPTURE only (resheathing inside the white, recapturable zone).
-  // mm < 0 = fine resheath (capsule moves forward over the valve); mm > 0 only walks back toward where the recapture started.
-  // It never deploys the valve forward, never closes the nosecone and never moves the whole system.
+  // MICRO wheel (IFU): closes the gap between the valve capsule and the nosecone, for example after a full re-sheath. mm > 0 turns it with the arrow (closes the
+  // gap), mm < 0 turns it back until it stops. It never deploys or re-sheaths the valve and never moves the whole system.
   micro(mm) {
-    if (!mm || this.fx) return false;
-    const d = this.dev, v = this.v, ph = this.phase;
+    if (!mm || this.fx) return false; const d = this.dev;
     const refuse = (t) => { this.flags.microWrong = (this.flags.microWrong || 0) + 1; this.say(t, 5); return false; };
-    if (ph === 8) return refuse('Micro wheel is for fine recapture only. It never closes the nosecone - use the MACRO slide.');
-    if (ph === 7 || d.released) return refuse('Micro wheel is for fine recapture only, and you are past the lock: no recapture now. Finish with the deployment wheel.');
-    if (ph < 5 || ph > 6) return refuse('Micro wheel is for fine recapture only - it works while resheathing the valve before the 80% lock.');
-    if (d.f <= 0.02) return refuse('Micro wheel is for fine recapture only. Nothing to recapture yet - deploy first with the deployment wheel.');
-    if (mm < 0) { // fine resheath (also from the 80% lock, which is still recapturable)
-      const ok = this.wheel(-PH.fractionFromMm(-mm));
-      if (ok) this.say('Micro wheel: fine recapture. Resistance builds toward the lock - watch the feel gauge.', 3);
-      return ok;
-    }
-    // + : only undo part of a fine recapture, never beyond the point where the recapture began
-    const cap = Math.min(v.recapFrom ?? 0, 0.79);
-    if (!v.resheathing || d.f >= cap - 1e-6) return refuse('Micro wheel is for fine recapture only: it cannot deploy the valve. Use the deployment wheel (slowly) to go forward.');
-    d.f = Math.min(cap, d.f + PH.fractionFromMm(mm));
-    return true;
+    if (this.phase === 8) return refuse('The MICRO wheel only closes a small gap at the nosecone. After release, use the macro slide.');
+    if (this.phase === 7 || d.released) return refuse('You are past the lock. The MICRO wheel does nothing for the valve now: finish with the deployment wheel.');
+    if (d.f > 0.02) return refuse('The MICRO wheel closes the gap between the capsule and the nosecone. It does not deploy or re-sheath the valve: use the deployment wheel.');
+    if (d.gap <= 0) return refuse('There is no gap to close between the capsule and the nosecone.');
+    if (mm < 0) { this.say('Turn the MICRO wheel with the arrow to close the gap first, then back until it stops.', 4); return false; }
+    d.gap = Math.max(0, d.gap - mm); if (d.gap === 0) { this.log('gapClosed'); this.say('Gap closed. Turn the MICRO wheel back until it stops. You can cross and deploy again.', 5); } return true;
   }
   setPacing(m) {
     const prev = this.pacing; this.pacing = m;
     if (m === 'off') return;
     this.flags.pacingUsed = m;
-    if (this.phase < 5 || (this.phase === 5 && this.dev.f < 0.2 && !this.v.touched)) { this.flags.pacingEarly = true; this.log('pacingEarly'); this.say('Pacing before the valve touches is not needed - default is off until it touches.', 5); }
+    if (this.phase < 5 || (this.phase === 5 && this.dev.f < 0.2 && !this.v.touched)) { this.flags.pacingEarly = true; this.log('pacingEarly'); this.say('No need to pace yet. Pace only if the root moves too much once the valve touches.', 5); }
     if (m === 'fast') {
       const finalOk = this.cfg.finalFast && this.phase === 7;
-      if (!finalOk) { this.flags.pacingWrong = true; this.log('pacingFastEarly'); this.say(this.cfg.finalFast ? 'Rapid pacing is for the final release only.' : 'The case card does not call for rapid pacing.', 5); }
+      if (!finalOk) { this.flags.pacingWrong = true; this.log('pacingFastEarly'); this.say(this.cfg.finalFast ? 'Rapid pacing is for the final release only.' : 'This valve does not need rapid pacing. Around 120 a minute is enough to steady the root.', 5); }
     }
   }
   tug() {
-    if (this.fx || this.phase < 5 || this.phase > 6) { this.say('A wire tug only helps a partly deployed, high valve.', 3); return; }
+    if (this.fx || this.phase < 5 || this.phase > 6) { this.say('Pulling the wire only helps while the valve is partly open.', 3); return; }
     const v = this.v, f = this.dev.f;
     this.flags.tugs++;
-    if (f > 0.05 && f <= 0.66) { v.tugT = Math.min(v.tugT + 1.2, 3.6); v.tugCount++; this.say('Gentle tug - let the valve descend.', 3); this.log('tug', { f: +f.toFixed(2) }); }
-    else if (f > 0.66) { this.say('The valve is anchored - a tug now does nothing useful. Recapture partially first.', 4); this.log('tugAnchored'); this.flags.wireNotHeld += 0; }
-    else this.say('Nothing to tug yet - the valve is still in the capsule.', 3);
+    if (f > 0.05 && f <= 0.66) { v.tugT = Math.min(v.tugT + 1.2, 3.6); v.tugCount++; this.say('A gentle pull on the wire lets the valve settle.', 3); this.log('tug', { f: +f.toFixed(2) }); }
+    else if (f > 0.66) { this.say('The valve is anchored, so pulling the wire does nothing useful now.', 4); this.log('tugAnchored'); }
+    else this.say('The valve is still in the capsule.', 3);
   }
   wheel(df) { // df = change of deployment fraction requested by the wheel (+ deploy, - resheath)
     if (this.fx || !df) return false;
     const d = this.dev, v = this.v;
     if (this.phase === 4 && df > 0 && this.p4Ready()) { this.proceedToLanding(); }
-    if (this.phase < 5) { this.say('Not yet: unsheathing is only allowed in phases 5-7.', 3); this.flags.wheelWrong++; return false; }
-    if (this.phase === 8 || this.phase === 9) { this.flags.nosecWheelTry++; this.say('The deployment wheel never recaptures the nosecone. Use the macro slide to close the tip - in the descending aorta, after withdrawing the open system.', 5); this.log('wheelForNose'); return false; }
+    if (this.phase < 5) { this.say('Not yet. Cross the valve first, then deploy.', 3); this.flags.wheelWrong++; return false; }
+    if (this.phase === 8 && this.time - (this.releasedAt ?? -9) < 2) return false;      // still turning the wheel as the valve lets go: not a mistake
+    if (this.phase === 8 || this.phase === 9) { if (this.time - (this.wrongWheelAt ?? -9) < 1.5) return false; this.wrongWheelAt = this.time; this.flags.nosecWheelTry++; this.say('That wheel does not close the nosecone. Use the macro slide, in the descending aorta.', 5); this.log('wheelForNose'); return false; }
     if (df > 0) {
       if (v.resheathing && d.f > v.minF + 0.004) {
-        if (v.deepAtResheath) { if (v.minF > 0.06) { this.flags.partialDeepRecapture++; this.log('partialDeepRecapture', { minF: +v.minF.toFixed(2) }); this.say('Wrong lesson: a deep valve needs a FULL recapture and a new approach, not a partial one.', 9); } else { this.flags.fullRecapture++; this.log('fullRecapture'); } }
-        else if (v.minF > 0.05) { this.flags.partialHighRecapture++; this.log('partialRecapture', { minF: +v.minF.toFixed(2) }); }
+        if (v.deepAtResheath) { if (v.minF > 0.06) { this.flags.partialDeepRecapture++; this.log('partialDeepRecapture', { minF: +v.minF.toFixed(2) }); this.say('To move the valve, re-sheath it fully first. A partial re-sheath is not enough.', 9); } else { this.flags.fullRecapture++; this.log('fullRecapture'); } }
+        else if (v.minF > 0.05) { this.flags.partialHighRecapture++; this.log('partialRecapture', { minF: +v.minF.toFixed(2) }); this.say('To move the valve, re-sheath it fully first. A partial re-sheath is not enough.', 7); }
         v.resheathing = false; v.deepAtResheath = false;
       }
-      if (d.locked) { this.say(this.chk.secondView ? 'The 80% lock is still engaged. Press UNLOCK (button or U key), then continue the wheel.' : 'The 80% lock is engaged. Do the 3-cusp second-view check (Confirm button), then press UNLOCK (U). Unlocking without the check is a MAJOR miss.', 6); return false; }
+      this.redo = false;
+      if (d.locked) { this.say(this.chk.secondView ? 'The lock is still on. Press the lock button to unlock, then carry on with the wheel.' : 'The lock is on at 80%. You can still go back, so check both sides first.', 5); return false; }
       if (d.f <= 0.02) { // starting
         // v15: unsheathing is ALWAYS allowed in phase 5. Prerequisites that are not met are recorded as scored misses (not blocked); the valve then lands where the system really is.
-        this.startDeploy();
-        if (!v.alignFrozen) v.alignFrozen = null;
+        if (!v.started) { v.started = true; this.startDeploy(); }
       }
       const nf = d.f + df;
-      if (nf >= 0.8 && d.lockArmed && !d.released) { d.f = 0.8; d.locked = true; d.lockArmed = false; this.flags.stabAt80 = this.v.stab; this.log('lockEngaged'); if (this.phase === 5) { this.chk.secondView = false; this.flags.autoAdvance56 = (this.flags.autoAdvance56 || 0) + 1; this.setPhase(6); this.say('80% lock engaged - moved on to phase 6 automatically. Now the 3-cusp second view: confirm both sides and the posts, then Unlock. Recapture below 80% still works.', 7); } else this.say('Deployment lock engaged at 80%. Recapture still works.', 4); }
+      if (nf >= 0.8 && d.lockArmed && !d.released) { d.f = 0.8; d.locked = true; d.lockArmed = false; this.flags.stabAt80 = this.v.stab; this.log('lockEngaged'); if (this.phase === 5) { this.chk.secondView = false; this.flags.autoAdvance56 = (this.flags.autoAdvance56 || 0) + 1; this.setPhase(6); this.say('Click: the lock is on at 80%. You can still go back.', 5); } else this.say('Click: the lock is on at 80%. You can still re-sheath.', 4); this.emit('click', 'lock'); }
       else d.f = Math.min(1, nf);
     } else {
-      if (d.f > 0.8 + 1e-6) { this.say('Past the point of no return (gray zone) - the valve cannot be recaptured.', 4); return false; }
+      if (d.f > 0.8 + 1e-6) { this.say('Past the lock. The valve can no longer be re-sheathed.', 4); return false; }
       if (d.released) return false;
       // resheath
-      if (d.f > 0.02 && !v.resheathing) { v.resheathing = true; v.recapFrom = d.f; v.deepAtResheath = this.depthNow() > 4.6; v.minF = d.f; this.flags.recapAttempts = (this.flags.recapAttempts || 0) + 1; this.log('resheath', { n: this.flags.recapAttempts, f: +d.f.toFixed(2) });
-        if (this.flags.recapAttempts > PH.CONSTANTS.maxResheaths) { this.flags.resheathOverLimit = (this.flags.resheathOverLimit || 0) + 1; this.say(`Re-sheath number ${this.flags.recapAttempts}: the IFU allows at most ${PH.CONSTANTS.maxResheaths} re-sheaths before final release. Fully re-sheath, remove the system and use a new valve.`, 8); }
-        else if (this.flags.recapAttempts === PH.CONSTANTS.maxResheaths) this.say(`Re-sheath ${this.flags.recapAttempts} of ${PH.CONSTANTS.maxResheaths} allowed by the IFU - this is the last one. Go slow and keep the capsule coaxial with the valve.`, 6); }
-      d.f = Math.max(0, d.f + df); v.minF = Math.min(v.minF, d.f);
+      if (d.f > 0.02 && !v.resheathing) { v.resheathFrom = d.f > 0.6 ? this.sideVerdict() : null; this.redo = !!(v.resheathFrom && (v.resheathFrom.deep || v.resheathFrom.high)); v.resheathing = true; v.recapFrom = d.f; v.deepAtResheath = this.depthNow() > 4.6; v.minF = d.f; this.flags.recapAttempts = (this.flags.recapAttempts || 0) + 1; this.log('resheath', { n: this.flags.recapAttempts, f: +d.f.toFixed(2) });
+        if (this.flags.recapAttempts > PH.CONSTANTS.maxResheaths) { this.flags.resheathOverLimit = (this.flags.resheathOverLimit || 0) + 1; this.say(`Re-sheath ${this.flags.recapAttempts}, and the IFU allows ${PH.CONSTANTS.maxResheaths}. In life you would take the system out and use a new one.`, 8); }
+        else if (this.flags.recapAttempts === PH.CONSTANTS.maxResheaths) this.say(`Re-sheath ${this.flags.recapAttempts} of ${PH.CONSTANTS.maxResheaths}. This is the last one the IFU allows.`, 6); }
+      const was = d.f; d.f = Math.max(0, d.f + df); if (d.f <= 0.02) v.started = false; v.minF = Math.min(v.minF, d.f); if (was > 0.02 && d.f <= 0.02) { d.gap = 2.4; { const q = v.resheathFrom || {}; this.startBias = q.deep ? -0.5 : q.high ? 0.5 : 0; this.redo = false; } this.log('fullResheath'); this.say('Fully re-sheathed. Now close the gap in front of the capsule with the MICRO wheel.', 7); }
       if (d.locked) { d.locked = false; d.lockArmed = true; this.setCoach(); }
       if (d.f < 0.74) d.lockArmed = true; // hysteresis: a small backwards wobble after Unlock must not re-engage the lock
     }
@@ -236,56 +232,56 @@ export class Sim {
   startDeploy() {
     const d = this.dev, F = this.flags, vi = this.viewInfo(), z = this.sysZ(), miss = [];
     if (this.phase !== 5) return;
-    if (!vi.cuspOverlap) { F.deployNoView = true; miss.push('the cusp-overlap view (parallax not killed)'); }
-    if (z < -2.6) { F.deployNoMarker = true; F.deployNoCross = true; miss.push('the valve across the annulus (the capsule is still above the annular plane)'); }
-    else if (Math.abs(z) > 2.6) { F.deployNoMarker = true; miss.push('the inner-shaft marker on the annular plane (' + Math.abs(z).toFixed(1) + ' mm ' + (z > 0 ? 'too deep' : 'too high') + ')'); }
+    if (d.gap > 0.3) { F.gapOpen = true; miss.push('closing the gap at the nosecone'); } d.gap = 0;
+    if (!vi.cuspOverlap) { F.deployNoView = true; miss.push('the cusp-overlap view'); }
+    if (z < -2.6) { F.deployNoMarker = true; F.deployNoCross = true; miss.push('the valve across the annulus (it is still above it)'); }
+    else if (Math.abs(z) > 2.6) { F.deployNoMarker = true; miss.push('the marker on the annulus (' + Math.abs(z).toFixed(1) + ' mm ' + (z > 0 ? 'too deep' : 'too high') + ')'); }
     if (Math.abs(d.lat) > 2.6) { F.deployOffCentre = true; miss.push('a centred shaft (' + Math.abs(d.lat).toFixed(1) + ' mm off)'); }
     if (!this.wire.hold) { F.deployNoHold = true; miss.push('the wire fixed'); }
     F.deployStarts = (F.deployStarts || 0) + 1;
-    if (miss.length) { F.deployUnready = (F.deployUnready || 0) + 1; this.log('deployUnready', { z: +z.toFixed(1), lat: +d.lat.toFixed(1), view: vi.cuspOverlap, hold: this.wire.hold }); this.say('Unsheathing without ' + miss.join(', ') + ' - allowed, but scored as a miss, and the valve will land where the system really is. Recapture (below 80%) if you want to fix it.', 9); }
+    if (miss.length) { F.deployUnready = (F.deployUnready || 0) + 1; this.log('deployUnready', { z: +z.toFixed(1), lat: +d.lat.toFixed(1), view: vi.cuspOverlap, hold: this.wire.hold }); this.say('You started to deploy without ' + miss.join(', ') + '. It is allowed but scored as a miss, and the valve will land where the system is. You can still re-sheath fully and start again.', 9); }
   }
+  // the wire is back in the middle of the ventricle, clear of the apex and still across the valve
+  wireMid() { const z = this.wire.s - this.lm.ann; return !this.wire.removed && z >= 38 && z <= 51; }
+  neutral() { return Math.abs(this.press - 0.5) <= 0.13 && Math.abs(this.wtens - 0.3) <= 0.15; }
   unlock() {
-    const d = this.dev;
-    if (this.fx) { this.say('Wait for the fluoro problem to clear, then press Unlock again.', 3); return; }
-    if (!d.locked) { this.say(d.released ? 'Already released.' : d.f > 0.8 ? 'Already unlocked - keep turning the wheel clockwise slowly to 100%.' : 'Nothing to unlock yet: the lock engages by itself at 80% of the wheel.', 4); return; }
-    d.locked = false; d.lockArmed = false;
-    this.flags.unlockAt = this.time;
-    if (!this.chk.secondView) {
-      this.flags.major80 = true; this.log('major80');
-      this.emit('major', {});
-    }
+    const d = this.dev, F = this.flags;
+    if (this.fx) { this.say('Wait for the problem to clear, then press the lock button again.', 3); return; }
+    if (!d.locked) { this.say(d.released ? 'Already released.' : d.f > 0.8 ? 'Already unlocked. Keep turning the wheel slowly to the end.' : 'Nothing to unlock yet. The lock engages by itself at 80% of the wheel.', 4); return; }
+    d.locked = false; d.lockArmed = false; F.unlockAt = this.time; F.wireMidAtUnlock = this.wireMid(); F.neutralAtUnlock = this.neutral();
+    if (!this.chk.secondView) { F.major80 = true; this.log('major80'); this.emit('major', {}); }
     if (this.phase === 6) this.setPhase(7);
-    this.setCoach();
-    this.say(this.chk.secondView ? 'Unlocked. Turn the wheel clockwise slowly to 100%.' : 'MAJOR: you passed 80% without the 3-cusp second-view check. It is scored. Finish the wheel slowly.', 6);
+    this.setCoach(); this.emit('click', 'unlock');
+    this.say(this.chk.secondView ? 'Unlocked. Turn the wheel slowly to the end.' : 'Major miss: you went past 80% without checking both sides in the 3-cusp view. Finish the wheel slowly.', 6);
   }
   depthNow() { return this.dev.h; }
   confirmRotation() {
-    if (this.phase !== 2) { this.say('Rotation is set in the descending aorta (phase 2).', 3); return; }
+    if (this.phase !== 2) { this.say('Rotation is set in the descending aorta.', 3); return; }
     const lm = this.lm;
     if (this.dev.s < lm.descStart) { this.say('Advance into the descending aorta first, then set rotation.', 4); return; }
     const e = this.rotErr2();
-    if (Math.abs(e) > 15) { this.say(`Not yet: 2 markers outer / 1 inner. You are ${Math.abs(Math.round(e))} deg off - rotate slowly the short way.`, 5); this.log('rotNotYet', { err: Math.round(e) }); return; }
+    if (Math.abs(e) > 15) { this.say(`Not yet: ${Math.abs(Math.round(e))}° to go. You want 2 markers on the inner curve and 1 on the outer.`, 5); this.log('rotNotYet', { err: Math.round(e) }); return; }
     this.chk.rot2 = true; this.flags.rotSetDesc = true; this.flags.rotErrDesc = Math.abs(e);
     this.log('rotConfirmed', { err: +e.toFixed(1) });
-    this.say('Rotation set before the arch. It can drift in the arch - re-check it at the annulus.', 6);
+    this.say('Rotation set. The arch can shift it, so check it again at the valve.', 6);
     this.setPhase(3);
   }
   p4Ready() { const c = this.chk; return c.crossed && c.centered && c.marker; }
   // Phase 4 -> 5 on the "Skip alignment check" button: ALWAYS proceeds (even if nothing else in phase 4 is satisfied). Whatever was skipped is
   // recorded as a scored miss (alignment, crossing, centring, marker on the plane) and explained by a coach line. Phase 5 keeps its own gates.
   proceedToLanding() {
-    if (this.phase !== 4) { this.say('Nothing to skip: this continues from phase 4 (cross and centre) to the landing.', 3); return false; }
+    if (this.phase !== 4) { this.say('Nothing to skip here.', 3); return false; }
     const c = this.chk, F = this.flags, miss = [], fix = [];
-    if (!c.alignConfirmed) { F.alignSkipped = true; miss.push('the commissural alignment was not re-checked at the annulus'); }
-    if (!c.crossed) { F.skipNoCross = true; miss.push('the valve was not crossed'); fix.push('advance over the wire until the inner-shaft marker is on the annular plane'); }
+    if (!c.alignConfirmed) { F.alignSkipped = true; miss.push('the post alignment was not re-checked at the annulus'); }
+    if (!c.crossed) { F.skipNoCross = true; miss.push('the valve was not crossed'); fix.push('advance until the marker is on the annulus'); }
     else {
-      if (!c.centered) { F.skipNoCentre = true; miss.push('the shaft was not centred'); fix.push('re-centre the shaft in the ascending aorta'); }
-      if (!c.marker) { F.skipNoMarker = true; miss.push('the inner-shaft marker was not on the annular plane'); fix.push('put the inner-shaft marker back on the annular plane'); }
+      if (!c.centered) { F.skipNoCentre = true; miss.push('the shaft was not centred'); fix.push('centre the shaft'); }
+      if (!c.marker) { F.skipNoMarker = true; miss.push('the marker was not on the annulus'); fix.push('put the marker on the annulus'); }
     }
     this.log('phase4Skipped', { align: !c.alignConfirmed, crossed: !!c.crossed, centred: !!c.centered, marker: !!c.marker });
     this.setPhase(5);
     const list = miss.length ? miss.join('; ') : 'nothing was missed';
-    this.say(`Skipped to the landing: ${list} - scored as a miss.` + (fix.length ? ` Before you unsheathe, ${fix.join(', and ')}; unsheathing is not blocked, but if you start now the valve lands where the system is and every skipped step is scored.` : ' Continuing to the landing.'), 10);
+    this.say(`On to the landing. ${list.charAt(0).toUpperCase() + list.slice(1)}: scored as a miss.` + (fix.length ? ` Before you deploy, ${fix.join(' and ')}.` : ''), 10);
     return true;
   }
   // ---------- Skip phase (learner button) ----------
@@ -341,7 +337,7 @@ export class Sim {
       if (this.phase === 5) this.setPhase(6);
       d.locked = true; d.f = Math.min(d.f, 0.8); c.secondView = false;
     } else if (from === 6) { // 80 % stop -> release phase: unlocked (the second view was not credited, but it is not a MAJOR from this button)
-      d.locked = false; d.lockArmed = false; this.setPhase(7);
+      d.locked = false; d.lockArmed = false; this.wire.s = Math.min(this.wire.s, lm.ann + 46); this.wireVer++; this.setPhase(7);
     } else if (from === 7) { // finish the wheel slowly (physics decides depth) -> released
       d.locked = false; d.lockArmed = false; if (this.cfg.finalFast) this.pacing = 'fast';
       this.runSim({ deploy: 1 }, () => d.released, 2400);
@@ -352,9 +348,9 @@ export class Sim {
       this.setPhase(9);
     }
     v.speed = 0; v.lastF = d.f; this.pacing = this.dev.released ? 'off' : this.pacing;
-    this.lastSkip = { from, to: this.phase };
+    this.lastSkip = { from, to: this.phase, shown: false };
     this.setCoach();
-    this.say(`Phase ${from} (${PHASES[from - 1].name}) skipped. It is marked "Skipped by learner" on the score sheet; the simulation is set up for phase ${this.phase}.`, 9);
+    this.say(`Step ${from} skipped, and marked on the score sheet. Next: ${LCASE(PHASES[this.phase - 1].name)}.`, 7);
     this.emit('skip', { from, to: this.phase });
     return true;
   }
@@ -364,9 +360,9 @@ export class Sim {
   // are already missed at this moment are remembered (flags.sticky) so that redoing a step cannot turn them into a pass (no farming of a clean sheet).
   resetValveCrimped() { // valve back inside the capsule (phases 4-5): fresh physics, no deployment
     const d = this.dev, v = this.v;
-    d.f = 0; d.locked = false; d.lockArmed = true; d.released = false; d.valveS = null; d.sealed = false; d.leafOpen = 0; d.macro = 0; d.h = 0; d.tilt = 0; d.shift = 0; d.bounce = 0;
-    v.ph = PH.createState(); Object.assign(v, { tiltStab: 1, tiltLat: 0, sysFrozen: 0, biasFrozen: 0, extra: 0, tug: 0, tugT: 0, relExtra: 0, speed: 0, lastF: 0, stab: 0, bounceAmp: 0, touched: false, minF: 1, deepFlag: false, alignFrozen: null, resheathing: false, deepAtResheath: false });
-    this.chk.secondView = false; this.chk.secondViewDepth = null;
+    d.f = 0; d.gap = 0; d.locked = false; d.lockArmed = true; d.released = false; d.valveS = null; d.sealed = false; d.leafOpen = 0; d.macro = 0; d.h = 0; d.tilt = 0; d.shift = 0; d.bounce = 0;
+    v.ph = PH.createState(); Object.assign(v, { tiltStab: 1, tiltLat: 0, sysFrozen: 0, biasFrozen: 0, extra: 0, tug: 0, tugT: 0, relExtra: 0, speed: 0, lastF: 0, stab: 0, bounceAmp: 0, touched: false, minF: 1, deepFlag: false, alignFrozen: null, resheathing: false, deepAtResheath: false, started: false });
+    this.chk.secondView = false; this.chk.secondViewDepth = null; this.chk.tabs = false; this.chk.tabViews = [];
   }
   markSticky(from) { // rows that are ALREADY missed (and could be overwritten by redoing the step) stay missed
     const F = this.flags; F.sticky = F.sticky || {}; let rows = []; try { rows = computeScore(this, true).rows; } catch (e) { rows = []; }
@@ -392,7 +388,7 @@ export class Sim {
     } else if (from === 5) { // back to cross-and-centre: valve crimped (fully resheathed), pulled back into the ascending aorta
       this.resetValveCrimped(); Object.assign(c, { crossed: false, centered: false, marker: false, alignConfirmed: false, alignOk: false, rot2: true }); place(lm.ascDone + 2); this.centreFlex(); d.flex = Math.min(d.flex, 0.2); this.setPhase(4);
     } else if (from === 6) { // back to the landing: valve crimped in the root, marker on the annular plane, cusp-overlap view, wire held
-      this.resetValveCrimped(); this.landingPosition(); d.s += 0.8; d.sd = d.s; /* marker a touch below the plane (inside the tolerance) so a clean redo gives NCC ~4 / LCC ~3.3 mm */ this.setPhase(5);
+      this.resetValveCrimped(); this.landingPosition(); this.setPhase(5);
     } else if (from === 7) { // back to the 80 % stop: re-locked at 80 %, second view to be confirmed again
       if (d.f > 0.8) { let g = 0; while (d.f > 0.8 && g++ < 400) { d.f = Math.max(0.8, d.f - 0.01); this.updateValve(1 / 30); } }
       d.f = Math.min(d.f, 0.8); d.locked = true; d.lockArmed = false; c.secondView = false; c.secondViewDepth = null; this.v.speed = 0; this.v.lastF = d.f; this.setPhase(6);
@@ -401,7 +397,7 @@ export class Sim {
         const pr = structuredClone(this.preRelease); this.dev = pr.dev; this.v = pr.v; this.pacing = 'off'; this.press = pr.press; this.wtens = pr.wtens;
         const w = this.wire; this.wire = { ...pr.wire, removed: false }; if (w.s > this.wire.s) this.wire.s = w.s;
       } else { this.resetValveCrimped(); }
-      const dd = this.dev; dd.macro = 0; dd.locked = false; dd.lockArmed = false; dd.released = false; dd.valveS = null; dd.sealed = false; dd.leafOpen = 0; dd.sd = dd.s; dd.lat = 0; dd.f = Math.min(dd.f, 0.99);
+      const dd = this.dev; dd.macro = 0; dd.locked = false; dd.lockArmed = false; dd.released = false; dd.valveS = null; dd.sealed = false; dd.leafOpen = 0; dd.sd = dd.s; dd.lat = 0; dd.f = Math.min(dd.f, 0.99); this.chk.tabs = false; this.chk.tabViews = []; this.flags.tabsUnchecked = false;
       this.v.speed = 0; this.v.lastF = dd.f; this.chk.secondView = true; this.wire.hold = true; this.setPhase(7);
     } else if (from === 9) { // back to the nosecone-out phase: released valve, OPEN system in the descending aorta, wire back across the valve as the rail
       d.macro = 0; place(clamp(lm.archStart - 40, lm.bif + 40, lm.archStart - 25)); this.centreFlex(); this.wire.removed = false; this.wire.hold = true; this.wire.s = Math.max(this.wire.s, lm.ann + 58);
@@ -412,64 +408,93 @@ export class Sim {
     this.lastSkip = null; this.lastBack = { from, to: this.phase };
     this.p8stage = null;
     this.setCoach();
-    this.say(`Back to phase ${this.phase} (${PHASES[this.phase - 1].name}). Going back is not a miss; anything already missed stays on the score sheet.`, 8);
+    this.say(`Back to step ${this.phase}: ${LCASE(PHASES[this.phase - 1].name)}. Going back is not a miss, but earlier misses stay.`, 8);
     this.emit('back', { from, to: this.phase });
     return true;
   }
   finishNow() { // phase 9: 'Finish / show score' (closure left undone is flagged as skipped)
     if (this.finished || this.phase !== 9) return false;
     const F = this.flags; if (!F.hemostasis) { F.skipped = F.skipped || {}; F.skipped[9] = true; this.log('phaseSkipped', { from: 9, to: 10 }); }
-    this.say('Finishing: the proctor sheet is shown.', 3); this.finish(); return true;
+    this.say('Finished.', 3); this.finish(); return true;
   }
   confirmAlign() {
-    if (this.phase !== 4) { this.say('Commissure alignment is re-checked at the annulus in phase 4.', 3); return; }
+    if (this.phase !== 4) { this.say('Alignment is checked at the annulus.', 3); return; }
     if (!this.chk.crossed) { this.say('Cross the valve first.', 3); return; }
-    const vi = this.viewInfo(); if (!vi.cuspOverlap) { this.say('Check alignment in the cusp-overlap view with parallax gone.', 4); return; }
+    const vi = this.viewInfo(); if (!vi.cuspOverlap) { this.say('Check the posts in the cusp-overlap view, with the annulus seen as a flat line.', 4); return; }
     const e = this.alignErr();
-    if (Math.abs(e) > 30) { this.say(`Posts are ${Math.abs(Math.round(e))} deg off the native commissures. Rotate until ONE post is isolated on the right and the other two overlap on the left.`, 6); this.log('alignNotYet', { err: Math.round(e) }); return; }
+    if (Math.abs(e) > 30) { this.say(`The posts are ${Math.abs(Math.round(e))}° off. You want one marker alone on the right and two together on the left.`, 6); this.log('alignNotYet', { err: Math.round(e) }); return; }
     this.chk.alignConfirmed = true; this.flags.alignAtConfirm = e; this.log('alignConfirmed', { err: +e.toFixed(1) });
-    this.say('Alignment confirmed at the annulus.', 3);
+    this.say('Posts lined up with the native commissures.', 3);
   }
   confirmSecondView() {
-    if (this.phase !== 6) { this.say('The second-view check is made at the 80% stop.', 3); return; }
+    if (this.phase !== 6) { this.say('This check is made at the 80% stop.', 3); return; }
     const vi = this.viewInfo();
-    if (!vi.threeCusp) { this.say(vi.edgeOn ? 'Right plane, wrong azimuth: you need the 3-cusp view (three cusps separated, posts I-I-I), not cusp overlap.' : 'Kill parallax in the 3-cusp view first: annulus must be a horizontal line.', 5); return; }
+    if (!vi.threeCusp) { this.say(vi.edgeOn ? 'The annulus is flat, but this is not the 3-cusp view. You need all three cusps side by side.' : 'Go to the 3-cusp view first, until the annulus is a flat line.', 5); return; }
     const d = this.dev, ncc = d.h, lcc = d.h - d.tilt;
     const bad = [];
-    if (lcc < 3) bad.push('the left cusp side is HIGH'); if (ncc < 3) bad.push('the NCC side is HIGH');
-    if (ncc > 4.5) bad.push('the NCC side is DEEP'); if (lcc > 4.5) bad.push('the left cusp side is DEEP');
+    if (lcc < LCC_MIN) bad.push('the left cusp side is too high'); if (ncc < NCC_MIN) bad.push('the non-coronary side is too high');
+    if (ncc > 4.5) bad.push('the non-coronary side is too deep'); if (lcc > 4.5) bad.push('the left cusp side is too deep');
     if (Math.abs(this.alignErr()) > 30) bad.push('the posts are not on the commissures');
     if (bad.length) {
       const deep = ncc > 4.5 || lcc > 4.5;
-      this.say(`Not acceptable: ${bad.join(' and ')}. ${deep ? 'Deep: full recapture and a new approach.' : 'High: partial recapture, gentle wire tug, let it descend, then continue.'}`, 9);
+      this.say(`Not yet: ${bad.join(' and ')}. Re-sheath fully, close the gap and start again ${deep ? 'a little higher' : 'a little lower'}.`, 9);
       this.log('secondViewRejected', { ncc: +ncc.toFixed(1), lcc: +lcc.toFixed(1) }); this.flags.secondViewRejects = (this.flags.secondViewRejects || 0) + 1; return;
     }
     this.chk.secondView = true; this.setCoach(); this.chk.secondViewDepth = { ncc, lcc }; this.log('secondViewConfirmed', { ncc: +ncc.toFixed(1), lcc: +lcc.toFixed(1) });
-    this.say('Both sides and commissures confirmed in the 3-cusp view. You may unlock.', 6);
+    this.say('Both sides and the posts are fine. Pull the wire back to mid-ventricle, then unlock.', 6);
+  }
+  // IFU: after release, confirm in two views at right angles that the retainer tabs have left the receptacle
+  checkTabs() {
+    const c = this.chk, d = this.dev; if (this.phase !== 8 || !d.released) { this.say('Check the tabs after the valve is released.', 3); return false; }
+    if (c.tabs) { this.say('The tabs are already checked: all three are free.', 3); return true; }
+    if (d.s < d.valveS + DEV.noseL - 12) { this.say('Too late: the system has already moved. Check the tabs before you pull back.', 5); return false; }
+    const b = beamDir(this.carm.lao, this.carm.cra);
+    if (!c.tabViews.length) { c.tabViews.push(b.clone()); this.log('tabView', { n: 1 }); this.say('Clear in this view. Now look from a second angle, about 90° away.', 6); return false; }
+    const a = Math.acos(clamp(Math.abs(b.dot(c.tabViews[0])), 0, 1)) * R2D; if (a < 55) { this.say(`This view is only ${Math.round(a)}° from the first. Turn the C-arm further.`, 5); return false; }
+    c.tabViews.push(b.clone()); c.tabs = true; this.setCoach(); this.log('tabsFree', { angle: Math.round(a) }); this.say('Clear in both views: all three tabs are free. Now pull back.', 6); this.emit('click', 'ok'); return true;
+  }
+  // where the three markers sit in the vessel at the current position: degrees from the inner curve (0 = inner, 180 = outer, + = front)
+  markerPattern(roll = this.dev.roll + this.dev.drift) {
+    const path = this.path, s = clamp(this.dev.s - 25, 0, this.lm.ann), t = path.tan(s), inner = path.pos(this.lm.ann - 60).sub(path.pos(s)); inner.addScaledVector(t, -inner.dot(t)).normalize(); const front = new THREE.Vector3().crossVectors(t, inner);
+    return DEV.commAz.map((az) => { const w = path.azDir(s, az + roll); return Math.atan2(w.dot(front), w.dot(inner)) * R2D; });
+  }
+  tabAngle() { const a = this.chk.tabViews[0]; return a ? Math.acos(clamp(Math.abs(beamDir(this.carm.lao, this.carm.cra).dot(a)), 0, 1)) * R2D : 0; }
+  // the wheel is turning faster than the valve can follow
+  tooFast() { return (this.v.speed || 0) * PH.CONSTANTS.capsuleTravelMm > (this.dev.f < 0.8 ? PH.CONSTANTS.safeSpeedMmS : PH.CONSTANTS.safeSpeedPost80MmS) * 1.02; }
+  startZ() { return this.startBias || 0; }          // after a valve landed too deep / too high, the next attempt starts a little higher / lower
+  sideVerdict() { const n = this.dev.h, l = n - this.dev.tilt; return { n, l, deep: n > 4.5 || l > 4.5, high: n < NCC_MIN || l < LCC_MIN, turned: Math.abs(this.alignErr()) > 30 }; }
+  needRedo() { const q = this.sideVerdict(); return this.phase === 6 && !this.chk.secondView && this.viewInfo().threeCusp && (q.deep || q.high) && (this.flags.recapAttempts || 0) < 3; }
+  redoWhy() { const q = this.sideVerdict(); return q.deep ? `Too deep (${Math.max(q.n, q.l).toFixed(1)} mm).` : `Too high (${Math.min(q.n, q.l).toFixed(1)} mm).`; }
+  // Guided mode: what a good assistant does without being asked. The learner's own input always wins.
+  assist(dt) {
+    const d = this.dev, lm = this.lm, I = this.input, ph = this.phase, ease = (x, t, r) => x + clamp(t - x, -r * dt, r * dt);
+    if (!I.flex) { const s = d.s + (I.adv > 0 ? 8 : I.adv < 0 ? -8 : 0), t = d.s > lm.ann - 50 ? 0.15 * this.rootBlend() + this.path.flexReq(d.s) * (1 - this.rootBlend()) : this.path.flexReq(s); d.flex = ease(d.flex, clamp(ph === 3 && d.s > lm.ascDone - 6 ? Math.min(t, 0.2) : t, 0, 1), 1.4); }
+    if (!this.wire.removed && ph < 9) this.wire.hold = true;
+    if (ph >= 4 && ph <= 7) { this.press = ease(this.press, 0.5, 0.5); this.wtens = ease(this.wtens, 0.3, 0.4); }
   }
   macroTry() { // used by the on-screen button as a one-shot (hold is via input.macro)
-    if (this.dev.f < 1) { this.flags.macroWrong++; this.say('Macro slide closes the nosecone ONLY after the valve is released.', 4); return; }
-    if (this.phase === 8 && this.dev.macro < 1 && !this.descOk()) { this.flags.macroEarly = (this.flags.macroEarly || 0) + 1; this.log('macroEarly'); this.say('Withdraw the open system into the descending aorta before closing the nosecone.', 6); }
+    if (this.dev.f < 1) { this.flags.macroWrong++; this.say('The macro slide closes the nosecone only after the valve is released.', 4); return; }
+    if (this.phase === 8 && this.dev.macro < 1 && !this.descOk()) { this.flags.macroEarly = (this.flags.macroEarly || 0) + 1; this.log('macroEarly'); this.say('Pull the open system back into the descending aorta before closing the nosecone.', 6); }
   }
   aortogram(where) {
     if (this.fx) return;
     const lm = this.lm;
     if (where === 'iliac') {
-      if (this.phase === 1 || this.phase === 8) { this.contrast.iliac = { t: 0, dur: 7 }; this.flags.preAngio = this.flags.preAngio || this.phase === 1; this.say('Iliac angiogram: the path and the calcified bend.', 4); return; }
+      if (this.phase === 1 || this.phase === 8) { this.contrast.iliac = { t: 0, dur: 7 }; this.flags.preAngio = this.flags.preAngio || this.phase === 1; this.say('There is the route, with calcium on the bend.', 4); return; }
       if (this.phase === 9) {
-        if (!this.flags.wireRemoved) { this.say('Remove the wire and pigtail first, then do the iliac/femoral angiogram.', 4); return; }
-        this.contrast.iliac = { t: 0, dur: 7 }; this.flags.iliacAngioEnd = true; this.log('iliacAngio'); this.say('Iliac/femoral angiogram: no extravasation, access patent.', 5); return;
+        if (!this.flags.wireRemoved) { this.say('Remove the wire and pigtail first, then do the iliac angiogram.', 4); return; }
+        this.contrast.iliac = { t: 0, dur: 7 }; this.flags.iliacAngioEnd = true; this.log('iliacAngio'); this.say('No bleeding, and the artery is open.', 5); return;
       }
-      this.say('Iliac angiogram is available at entry and at the end.', 3); return;
+      this.say('The iliac angiogram is for the way in and for the end.', 3); return;
     }
-    if (this.phase === 9 || (this.phase === 8 && this.dev.released)) { if (this.wire.removed) { this.say('The pigtail is out - the aortogram was done before removal. Do the iliac/femoral angiogram.', 4); return; } this.recordAortogram(7); return; }
-    this.say('Aortogram: use the completion aortogram in phase 9. During the case, read depth against the Vision markers and the pigtail.', 5);
+    if (this.phase === 9 || (this.phase === 8 && this.dev.released)) { if (this.wire.removed) { this.say('The pigtail is already out. Do the iliac angiogram.', 4); return; } this.recordAortogram(7); return; }
+    this.say('The final aortogram comes at the end. For a quick look now, use Contrast.', 5);
   }
   leak() { // what the completion aortogram shows (only meaningful after release)
     const h = this.flags.finalDepthNcc, hl = this.flags.finalDepthLcc, mn = Math.min(h, hl);
-    let pvl = 'trace'; if (mn < 3) pvl = mn < 2 ? 'moderate' : 'mild'; else if (mn <= 4.5 && Math.abs(this.flags.finalAlign || 0) > 30) pvl = 'mild';
+    let pvl = 'trace'; if (mn < LCC_MIN) pvl = mn < 1.8 ? 'moderate' : 'mild'; else if (mn <= 4.5 && Math.abs(this.flags.finalAlign || 0) > 30) pvl = 'mild';
     const a = Math.abs(this.flags.finalAlign || 0);
-    const coronary = a <= 15 ? 'both coronaries fill promptly' : a <= 30 ? 'coronaries fill; posts sit close to the ostia (access will be awkward)' : 'coronary fill delayed - a post sits over an ostium';
+    const coronary = a <= 15 ? 'both coronaries fill well' : a <= 30 ? 'the coronaries fill, but a post sits close to an opening' : 'a coronary fills late, because a post sits over its opening';
     return { h, hl, mn, pvl, a, coronary };
   }
   recordAortogram(dur = 7) { // completion aortogram: records PVL, coronary fill and depth for the review
@@ -479,29 +504,29 @@ export class Sim {
     this.contrast.lv = { t: 0, dur, amt: L.pvl === 'moderate' ? 1 : L.pvl === 'mild' ? 0.55 : 0.12 };
     this.contrast.cor = { t: 0, dur, amt: L.a <= 30 ? 1 : 0.35 };
     this.log('aortogram', { pvl: L.pvl, depth: +L.mn.toFixed(1) });
-    this.say(`Aortogram: PVL ${L.pvl}; ${L.coronary}; inflow ${Math.max(L.h, L.hl).toFixed(1)}/${Math.min(L.h, L.hl).toFixed(1)} mm below the annulus.`, 12);
+    this.say(`Leak: ${L.pvl}. ${L.coronary.charAt(0).toUpperCase() + L.coronary.slice(1)}. Depth ${L.h.toFixed(1)} mm on the non-coronary side, ${L.hl.toFixed(1)} mm on the left.`, 9);
   }
   inject() { // "Inject contrast (pigtail)": a short puff from the pigtail in the NCC, phases 4-9. Never changes the score rows.
-    if (this.fx) { this.say('Wait for the fluoro problem to clear, then inject again.', 3); return; }
-    if (this.phase < 4) { this.say('The pigtail is not in the NCC yet (it is from phase 4). Use the iliac angiogram for the access path.', 4); return; }
-    if (this.wire.removed) { this.say('The pigtail is out. Do the iliac/femoral angiogram now.', 4); return; }
+    if (this.fx) { this.say('Wait for the problem to clear, then inject again.', 3); return; }
+    if (this.phase < 4) { this.say('Contrast in the root is for later. Use the iliac angiogram for the way in.', 4); return; }
+    if (this.wire.removed) { this.say('The pigtail is out. Do the iliac angiogram now.', 4); return; }
     this.flags.injections = (this.flags.injections || 0) + 1; this.log('inject');
     if (this.dev.released && this.flags.finalDepthNcc != null) { // after release: shows the leak, coronary fill and depth; also satisfies the completion aortogram
       this.recordAortogram(5); return;
     }
     this.contrast.root = { t: 0, dur: 5 }; this.contrast.cor = { t: 0, dur: 5, amt: 1 };
-    this.say('Contrast from the pigtail: root, sinuses, ostia and ascending aorta at this C-arm angle. Any leak only shows after release.', 5);
+    this.say('Contrast from the pigtail shows the root and the coronaries.', 4);
   }
   removeWire() {
     if (this.phase !== 9) return;
     if (!this.flags.aortogram) { this.say('Do the completion aortogram before you remove the wire and pigtail.', 4); return; }
-    this.wire.removed = true; this.flags.wireRemoved = true; this.wireVer++; this.log('wireRemoved'); this.say('Wire and pigtail out.', 3);
+    this.wire.removed = true; this.flags.wireRemoved = true; this.wireVer++; this.log('wireRemoved'); if (this.cfg.assist) { this.carm.tLao = 0; this.carm.tCra = 0; } this.say(this.cfg.assist ? 'Wire and pigtail out. The C-arm goes back to straight for the iliac.' : 'Wire and pigtail out.', 4);
   }
   preclose() {
     if (this.phase !== 9) return;
     if (!this.flags.wireRemoved) { this.say('Remove the wire and pigtail first.', 3); return; }
-    if (this.flags.preclose >= 2) { this.say('Two preclose devices are already deployed.', 3); return; }
-    this.flags.preclose++; this.log('preclose', { n: this.flags.preclose }); this.say(`Preclose device ${this.flags.preclose} of 2 set.`, 3);
+    if (this.flags.preclose >= 2) { this.say('Both closure devices are already in.', 3); return; }
+    this.flags.preclose++; this.log('preclose', { n: this.flags.preclose }); this.say(`Closure device ${this.flags.preclose} of 2 done.`, 3);
   }
   hemostasis() {
     if (this.phase !== 9) return;
@@ -521,7 +546,8 @@ export class Sim {
     const lm = this.lm, ph = this.phase;
     let m = 1e9;
     if (ph === 1) m = lm.bif + 60;
-    if (ph === 2) m = this.chk.rot2 ? 1e9 : lm.archStart - 25;
+    if (ph === 2) m = this.chk.rot2 ? 1e9 : this.cfg.assist ? lm.check : lm.archStart - 25;
+    if (ph === 4 && this.cfg.assist) m = lm.ann + DEV.noseL;                 // guided: stops with the marker on the annulus
     if (ph === 3) m = lm.ascDone + 12;
     if (!this.wire.removed && this.wire.hold) m = Math.min(m, this.wire.s - 14);
     return m;
@@ -532,11 +558,13 @@ export class Sim {
     if (ph >= 5 && ph <= 7 && d.f > 0.55) return;
     if (ph === 9) return;
     if (ph === 8 && d.macro > 0 && d.macro < 1 && ds < 0) { this.say('Finish closing the nosecone first.', 3); return; }
-    if (ph === 8 && ds < 0 && d.macro < 1 && d.s + ds < this.lm.bif + 20) { if (!this.openStopMsg || this.time - this.openStopMsg > 2) { this.openStopMsg = this.time; this.say('Stop in the descending aorta and close the nosecone with the MACRO slide before the open tip goes into the iliac.', 5); } return; }
+    if (ph === 8 && ds < 0 && d.macro < 1 && d.s + ds < this.lm.bif + 20) { if (!this.openStopMsg || this.time - this.openStopMsg > 2) { this.openStopMsg = this.time; this.say('Stop here and close the nosecone with the macro slide before the open tip goes into the iliac.', 5); } return; }
     let ns = d.s + ds;
+    if (ph === 8 && ds < 0 && this.cfg.assist && d.macro < 1) ns = Math.max(ns, Math.min(d.s, lm.archStart - 58));   // guided: stops in the descending aorta
+    if (ph === 8 && ds < 0 && !this.chk.tabs && !this.flags.tabsUnchecked && ns < d.valveS + DEV.noseL - 8) { this.flags.tabsUnchecked = true; this.log('tabsUnchecked'); this.say('You are pulling back before checking that the three tabs are free. That is a scored miss.', 6); }
     const mx = this.maxS();
     if (ns > mx) {
-      if (d.s < mx || !this.barrierNote) { this.barrierNote = true; this.say(ph === 2 ? 'Set and confirm rotation BEFORE the arch.' : ph === 3 ? 'Unflex before you go any further - you are in the ascending aorta.' : ph === 1 ? 'Entry complete.' : 'The nosecone cannot go past the wire tip.', 4); }
+      if (d.s < mx || !this.barrierNote) { this.barrierNote = true; this.say(this.cfg.assist && ph === 2 ? 'Level with the annulus. Now set the rotation.' : this.cfg.assist && ph === 4 ? 'The marker is on the annulus.' : ph === 2 ? 'Set and confirm the rotation before the arch.' : ph === 3 ? 'Ease the wire tension: you are in the ascending aorta.' : ph === 1 ? 'You are in.' : 'The nosecone cannot go past the wire tip.', 4); }
       ns = Math.max(d.s, mx);
     } else this.barrierNote = false;
     if (ph === 8 && ds < 0) { // frame catch check at the inflow plane
@@ -564,7 +592,7 @@ export class Sim {
   applyRotation(rate, dt, discrete = false) { // rate deg/s
     const d = this.dev, ph = this.phase;
     if (!rate || this.fx) return;
-    if (ph >= 5 && d.f > 0.1 && ph < 8) { this.say('Valve is engaged - rotation is locked now.', 3); return; }
+    if (ph >= 5 && d.f > 0.1 && ph < 8) { this.say('The valve is touching now, so do not rotate.', 3); return; }
     if (ph === 9) return;
     d.roll += rate * dt;
     const windPhase = ph === 2 || ph === 4;
@@ -586,8 +614,7 @@ export class Sim {
     const req = path.flexReq(s);
     const reqEff = s > lm.ann - 50 ? 0.15 * this.rootBlend() + req * (1 - this.rootBlend()) : req;
     let lat = (reqEff - d.flex) * 14;
-    if (ph === 8 && d.f >= 1 && s > lm.ann - 10) lat *= (1 - 0.6 * clamp(this.wireAdv(), 0, 1));
-    d.lat = lat;
+        d.lat = lat;
     this.reqFlex = reqEff;
     // resistance feel
     let R = 0.25 + 0.25 * req;
@@ -629,14 +656,14 @@ export class Sim {
     dt = Math.min(dt, 0.1);
     this.time += dt;
     const c = this.carm, d = this.dev, lm = this.lm, I = this.input, v = this.v;
-    // C-arm easing (12 deg/s)
+    // the C-arm turns at 18 deg/s
     { const sp = 18 * dt; c.lao += clamp(c.tLao - c.lao, -sp, sp); c.cra += clamp(c.tCra - c.cra, -sp, sp); }
     if (this.noteT > 0) { this.noteT -= dt; if (this.noteT <= 0) this.note = ''; }
     // contrast timers
     for (const k in this.contrast) { const q = this.contrast[k]; q.t += dt; if (q.t > q.dur) delete this.contrast[k]; }
     if (this.fx) {
       this.fx.t += dt;
-      if (this.fx.t > 2.1) { const fx = this.fx; this.fx = null; if (fx.retry) fx.retry(); this.log('retry', { fail: fx.type }); this.say(`Retry - ${fx.coach}`, 7); this.emit('retry', fx); }
+      if (this.fx.t > 2.1) { const fx = this.fx; this.fx = null; if (fx.retry) fx.retry(); this.log('retry', { fail: fx.type }); this.say(`Try again. ${fx.coach}`, 7); this.emit('retry', fx); }
       this.updateValve(dt); return;
     }
     if (this.finished) { this.updateValve(dt); return; }
@@ -650,9 +677,11 @@ export class Sim {
     if (I.twirl && I.adv) rot = (this.phase === 8 ? -1 : 1) * 25;
     this.rotRate = rot;
     if (I.microHold) this.micro(I.microHold * 1.8 * dt);
-    // flex
+    if (this.cfg.assist) this.assist(dt);
+    // wire tension that keeps the capsule central (dev.flex: 0 = slack, 1 = pulled tight)
     if (I.flex) d.flex = clamp(d.flex + I.flex * 0.6 * dt, 0, 1);
     // wire
+    if (I.wireTo != null) { const g = I.wireTo - this.wire.s; if (Math.abs(g) < 0.3 || this.wire.removed) I.wireTo = null; else { this.wire.s += clamp(g, -14 * dt, 14 * dt); this.wireVer++; } }
     if (I.wire && !this.wire.removed && this.phase !== 9) { this.wire.s += I.wire * 14 * dt; this.wireVer++; this.checkWire(); if (this.fx) return; }
     this.moveS(speed * dt, dt);
     if (this.fx) return;
@@ -674,14 +703,14 @@ export class Sim {
   }
   macroStep(dt) {
     const d = this.dev;
-    if (this.phase !== 8 || d.f < 1) { if (!this.macroMsg || this.time - this.macroMsg > 2) { this.macroMsg = this.time; this.flags.macroWrong++; this.say('Macro slide is only for closing the nosecone after release.', 4); } return; }
+    if (this.phase !== 8 || d.f < 1) { if (!this.macroMsg || this.time - this.macroMsg > 2) { this.macroMsg = this.time; this.flags.macroWrong++; this.say('The macro slide only closes the nosecone, after release.', 4); } return; }
     if (d.macro >= 1) return;
     if (!this.descOk()) { // refused: the open system must first be withdrawn into the descending aorta (a scored miss if you try)
-      if (!this.macroMsg || this.time - this.macroMsg > 2) { this.macroMsg = this.time; this.flags.macroEarly = (this.flags.macroEarly || 0) + 1; this.log('macroEarly'); this.say('Withdraw the open system into the descending aorta before closing the nosecone. Keep the wire fixed and pull back through the valve and the arch first.', 6); }
+      if (!this.macroMsg || this.time - this.macroMsg > 2) { this.macroMsg = this.time; this.flags.macroEarly = (this.flags.macroEarly || 0) + 1; this.log('macroEarly'); this.say('Pull the open system back into the descending aorta before you close the nosecone.', 6); }
       return;
     }
     d.macro = Math.min(1, d.macro + 0.33 * dt);
-    if (d.macro >= 1) { this.flags.phase8Closed = true; this.say('Nosecone closed against the capsule in the descending aorta. Check the wire is fixed, then keep withdrawing out the iliac.', 5); }
+    if (d.macro >= 1) { this.flags.phase8Closed = true; this.say('Nosecone closed. Keep the wire still and pull the system out.', 5); this.emit('click', 'closed'); }
   }
   updateValve(dt) {
     const d = this.dev, v = this.v, lm = this.lm, ph = this.phase;
@@ -715,15 +744,15 @@ export class Sim {
       // bounce
       const pace = this.pacing === 'off' ? 1 : this.pacing === '120' ? 0.45 : 0.15;
       const anch = f >= 0.8 ? 0.4 : 1;
-      v.bounceAmp = f < 0.04 ? 0.5 * pace : (3.4 * (1 - 0.75 * v.stab) * pace * anch);
+      v.bounceAmp = f < 0.04 ? 1.1 * pace : (3.4 * (1 - 0.75 * v.stab) * pace * anch);
       const hz = this.pacing === 'off' ? 1.25 : this.pacing === '120' ? 2 : 3;
       this.bph = (this.bph || 0) + dt * hz * Math.PI * 2;
       d.bounce = v.bounceAmp * Math.sin(this.bph);
-      if (f < 1 && f > 0.1 && v.bounceAmp > 1.6 && this.pacing === 'off' && !v.bounceHint) { v.bounceHint = true; this.say('The root is bouncing - consider pacing at ~120 now that the valve touches.', 6); }
+      if (f < 1 && f > 0.1 && v.bounceAmp > 1.6 && this.pacing === 'off' && !v.bounceHint) { v.bounceHint = true; this.say('The root is moving a lot. Pacing at about 120 would steady it.', 6); }
       if (f >= 1) this.release();
       d.sd = d.s + d.shift;
     } else {
-      d.bounce = (d.bounce) * (1 - dt * 1.5); this.bph = (this.bph || 0) + dt * 8;
+      this.bph = (this.bph || 0) + dt * 1.2 * Math.PI * 2; v.bounceAmp = lerp(v.bounceAmp || 0, 1.2, clamp(dt * 1.5, 0, 1)); d.bounce = v.bounceAmp * Math.sin(this.bph);   // the heart keeps beating, the valve moves with it
       d.sd = d.s;
       d.lat = d.lat; // updated in zoneCheck
     }
@@ -749,7 +778,7 @@ export class Sim {
     const d = this.dev, v = this.v, lm = this.lm;
     if (d.released) return;
     // final release: spring-back / settle in physics.js (an unpaced release pops the valve up toward the aorta)
-    if (this.cfg.finalFast && this.pacing !== 'fast') { this.flags.releasedUnpaced = true; this.say('Released without rapid pacing: the valve popped up toward the aorta.', 6); }
+    if (this.cfg.finalFast && this.pacing !== 'fast') { this.flags.releasedUnpaced = true; this.say('Released without the rapid pacing the case card asks for: the valve jumped up toward the aorta.', 6); }
     if (v.maxSpeedPost80 > 0.09) { this.flags.releasedFast = true; }
     this.preRelease = structuredClone({ dev: this.dev, v: this.v, wire: this.wire, pacing: this.pacing, press: this.press, wtens: this.wtens });   // so 'Back' from phase 8 can restore the unreleased valve
     const rel = PH.release(v.ph, this.physCtx(1 / 30, this.sysZ()), 6);
@@ -759,36 +788,36 @@ export class Sim {
     d.released = true; d.valveS = d.s - DEV.noseL; d.f = 1; d.locked = false; d.sealed = true;
     this.flags.finalDepthNcc = d.h; this.flags.finalDepthLcc = d.h - d.tilt; this.flags.finalAlign = v.alignFrozen != null ? v.alignFrozen : this.alignErr();
     this.log('released', { ncc: +d.h.toFixed(2), lcc: +(d.h - d.tilt).toFixed(2), align: +this.flags.finalAlign.toFixed(1) });
-    if (this.pacing !== 'off') { this.flags.pacingLeftOn = false; this.pacing = 'off'; this.say('Valve released. Pacing off. Leaflets open, cuff sealed - but the case is not over.', 6); }
-    else this.say('Valve released. Leaflets open, cuff sealed - but the case is not over.', 6);
-    this.wire.hold = false; // hands were on the handle
+    if (this.pacing !== 'off') { this.flags.pacingLeftOn = false; this.pacing = 'off'; }
+    this.wire.hold = !!this.cfg.assist; // hands were on the handle
+    this.releasedAt = this.time; this.input.deploy = 0; this.input.sliderTarget = null;
     this.setPhase(8);
-    this.say('Valve released. Fix the wire before you do anything else.', 7);
+    this.say(this.cfg.assist ? 'Click: the valve is released. The leaflets are working.' : 'Click: the valve is released. Fix the wire before you do anything else.', 7); this.emit('click', 'released');
   }
   phaseLogic(dt) {
     const d = this.dev, lm = this.lm, ph = this.phase, c = this.chk;
     if (ph === 1 && d.s >= lm.bif + 55) {
       d.roll = Math.round(d.roll / 120) * 120 + this.roll2; d.twist = 0;
-      this.setPhase(2); this.say('Through the iliacs. Now set rotation in the descending aorta.', 5);
+      this.setPhase(2); this.say('You are in the aorta.', 4);
     }
     if (ph === 3) {
-      if (d.s >= lm.ascDone && d.flex <= 0.25) { this.log('archDone'); this.say('Rotation may have changed in the arch - re-check it at the annulus.', 6); this.setPhase(4); }
-      else if (d.s >= lm.ascDone && d.flex > 0.25) { if (!this.unflexMsg || this.time - this.unflexMsg > 4) { this.unflexMsg = this.time; this.say('You are in the ascending aorta: unflex.', 3); } }
+      if (d.s >= lm.ascDone && d.flex <= 0.25) { this.log('archDone'); this.say('Round the arch. The rotation may have shifted, so check it again at the valve.', 6); this.setPhase(4); }
+      else if (d.s >= lm.ascDone && d.flex > 0.25) { if (!this.unflexMsg || this.time - this.unflexMsg > 4) { this.unflexMsg = this.time; this.say('You are in the ascending aorta: ease the wire tension.', 3); } }
     }
     if (ph === 4) {
-      c.crossed = c.crossed || d.s >= lm.ann + 30;
+      c.crossed = c.crossed || d.s >= lm.ann + DEV.noseL - 1;
       c.centered = Math.abs(d.lat) <= 2.0 && d.s > lm.ann - 30;
       c.marker = Math.abs(this.sysZ()) <= 1.5 && c.crossed;
       if (c.crossed && c.centered && c.marker && c.alignConfirmed) { this.log('p4done'); this.setPhase(5); }
-      else if (c.crossed && c.centered && c.marker && !this.p4Hint) { this.p4Hint = true; this.setCoach(); this.say('Crossed, centred and on the annular plane. Re-check the commissure alignment now (cusp-overlap view) - or continue without it and take a scored miss.', 7); }
+      else if (c.crossed && c.centered && c.marker && !this.p4Hint) { this.p4Hint = true; this.setCoach(); this.say('Crossed, centred and on the annulus. Now check the posts in the cusp-overlap view.', 7); }
     }
     if (ph === 5 && d.locked) { this.chk.secondView = false; this.setPhase(6); }
-    if (ph === 6 && !d.locked && d.f < 0.78) { this.setPhase(5); this.chk.secondView = false; this.say('Back to landing - recaptured below 80%.', 4); }
+    if (ph === 6 && !d.locked && d.f < 0.78) { this.setPhase(5); this.chk.secondView = false; this.say('Back to landing: you are below 80% again.', 4); }
     if (ph === 6) { /* confirm via button */ }
     if (ph === 8 && d.s <= lm.cfa - 4 && d.f >= 1 && d.macro >= 1) {
-      this.wire.hold = true; d.s = Math.min(d.s, lm.skin - 3); this.setPhase(9); this.flags.phase8Done = true; this.say('FlexNav is out with the wire in place. Now close.', 6);
+      this.wire.hold = true; d.s = Math.min(d.s, lm.skin - 3); this.setPhase(9); this.flags.phase8Done = true; this.say('The system is out and the wire is still in place.', 6);
     }
-    if (ph === 8) { const st = this.macroState(); if (st !== this.p8stage) { const first = this.p8stage == null; this.p8stage = st; this.setCoach(); if (!first && st === 'ready') this.say('Descending aorta reached: the MACRO slide is now enabled - close the nosecone.', 6); this.log('p8stage', { stage: st }); } }
+    if (ph === 8) { const st = this.macroState(); if (st !== this.p8stage) { const first = this.p8stage == null; this.p8stage = st; this.setCoach(); if (!first && st === 'ready') this.say('You are in the descending aorta. Stop here.', 6); this.log('p8stage', { stage: st }); } }
     if (ph === 8 && this.pacing !== 'off') { this.pacing = 'off'; }
   }
   snapshot() {
@@ -798,7 +827,7 @@ export class Sim {
       dev: { s: +d.s.toFixed(1), flex: +d.flex.toFixed(2), roll: +d.roll.toFixed(1), drift: +d.drift.toFixed(1), lat: +d.lat.toFixed(2), f: +d.f.toFixed(3), macro: +d.macro.toFixed(2), locked: d.locked, released: d.released, h: +d.h.toFixed(2), tilt: +d.tilt.toFixed(2), hLcc: +(d.h - d.tilt).toFixed(2), bounce: +d.bounce.toFixed(2), sysZ: +this.sysZ().toFixed(2), retractMm: +(d.retractMm || 0).toFixed(2), turns: +(d.turns || 0).toFixed(2), fv: +(d.fv ?? d.f).toFixed(3), fore: +(d.fore || 0).toFixed(2), grip: +(d.grip || 0).toFixed(2), feel: d.feel ? +d.feel.feel.toFixed(2) : 0, zone: d.feel ? d.feel.zone : 'free', jump: +(d.jump || 0).toFixed(2), hungN: !!d.hungN, hungL: !!d.hungL, xN: +(v_ph(this).xN).toFixed(2), xL: +(v_ph(this).xL).toFixed(2) },
       wire: { s: +this.wire.s.toFixed(1), hold: this.wire.hold, removed: this.wire.removed, adv: +this.wireAdv().toFixed(2) }, pacing: this.pacing, press: this.press, wtens: this.wtens, stab: +(this.v.stab || 0).toFixed(2),
       fx: this.fx ? this.fx.type : null, chk: { ...this.chk }, flags: { ...this.flags }, rotErr: +this.rotErr2().toFixed(1), alignErr: +this.alignErr().toFixed(1), resist: +this.pf.resist.toFixed(2), req: +(this.path.flexReq(d.s)).toFixed(2), note: this.note, coach: this.coach,
-      lm: this.lm, driftTotal: this.driftTotal, tiltBase: this.tiltBase };
+      lm: this.lm, driftTotal: this.driftTotal, tiltBase: this.tiltBase, gap: d.gap, wireMid: this.wireMid(), assist: !!this.cfg.assist };
   }
 }
-function I_forward(input, d, v) { return input.deploy > 0 && d.f > v.minF + 0.01; }
+

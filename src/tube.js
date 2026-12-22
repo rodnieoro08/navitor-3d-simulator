@@ -6,7 +6,7 @@ export class VarTube {
     this.maxRings = maxRings; this.radial = radial; const R1 = radial + 1;
     this.pos = new Float32Array(maxRings * R1 * 3); this.nor = new Float32Array(maxRings * R1 * 3);
     const idx = new Uint32Array((maxRings - 1) * radial * 6); let k = 0;
-    for (let i = 0; i < maxRings - 1; i++) for (let j = 0; j < radial; j++) { const a = i * R1 + j, b = a + R1; idx[k++] = a; idx[k++] = b; idx[k++] = a + 1; idx[k++] = b; idx[k++] = b + 1; idx[k++] = a + 1; }
+    for (let i = 0; i < maxRings - 1; i++) for (let j = 0; j < radial; j++) { const a = i * R1 + j, b = a + R1; idx[k++] = a; idx[k++] = a + 1; idx[k++] = b; idx[k++] = b; idx[k++] = a + 1; idx[k++] = b + 1; } // outside = front face
     this.geo = new THREE.BufferGeometry();
     this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
     this.geo.setAttribute('normal', new THREE.BufferAttribute(this.nor, 3).setUsage(THREE.DynamicDrawUsage));

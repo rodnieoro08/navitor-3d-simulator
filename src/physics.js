@@ -24,22 +24,23 @@ const PUB = {
 };
 
 // --------------------------------------------------------------- lattice geometry derived from the published dimensions
-// The frame is a laser-cut nitinol diamond lattice: 9 cells around, three half-cell rows (8 mm each) up to the commissure height,
-// then a 24 mm crown that flares from 27 to 44 mm. A strut keeps its length when it is crimped, so the crimped axial pitch of every
-// row follows from the expanded pitch and the crimped radius (capsule bore). That gives the crimped length, the capsule travel and
-// the foreshortening without any manufacturer data beyond the table of dimensions.
+// The frame is a laser-cut nitinol lattice of 36 cells: four rows of 9 [2]. Going up from the inflow edge, neighbouring struts meet and run together over a
+// short bridge at every node row; the bridge under each commissure is the slotted commissure plate. Row heights follow the published half cell (8 mm),
+// commissure height (24 mm) and stent height (48 mm); the bridge lengths are read off IFU figure 2 (ESTIMATE).
+// A strut keeps its length when it is crimped, so the crimped height of every row follows from its expanded shape and the capsule bore.
 const capsuleWallMm = 0.4;                                                   // ESTIMATE: thin-wall polymer capsule
 const rCrimp = (PUB.capsuleOdMm - 2 * capsuleWallMm) / 2 - 0.15;             // crimped frame radius inside the capsule bore
-const R0 = PUB.inflowDiaMm / 2, N0 = PUB.inflowStruts;
-const halfW = Math.PI * R0 / N0, strutLen = Math.hypot(halfW, PUB.halfCellHeightMm);
-const halfWc = Math.PI * rCrimp / N0, halfHc = Math.sqrt(strutLen * strutLen - halfWc * halfWc);
-const stretchLower = halfHc / PUB.halfCellHeightMm;                          // crimped / expanded axial pitch of the inflow lattice (~1.15)
-const lowerExp = PUB.commissureHeightMm, lowerCrimp = lowerExp * stretchLower;
-const upperExp = PUB.stentHeightMm - PUB.commissureHeightMm;
-const postBowMm = 2.4;                                                       // ESTIMATE: the commissure "eye" cell bows this far out of line
-const upperCrimp = 2 * Math.hypot(upperExp / 2, postBowMm);                  // the tabbed posts straighten when crimped: the crown barely shortens
-const tabMm = 2.2;                                                           // ESTIMATE: retainer tab beyond the post tip
-const GEO = Object.freeze({ rCrimp, strutLen, halfW, halfWc, halfHc, stretchLower, lowerExp, lowerCrimp, upperExp, upperCrimp, crimpLen: lowerCrimp + upperCrimp, freeLen: PUB.stentHeightMm, tabMm, postBowMm });
+const R0 = PUB.inflowDiaMm / 2, N0 = PUB.inflowStruts, lowerExp = PUB.commissureHeightMm, upperExp = PUB.stentHeightMm - PUB.commissureHeightMm;
+const rFree = (u) => { if (u <= lowerExp) return R0; const t = smooth(lowerExp, PUB.stentHeightMm, u); return R0 + (PUB.aorticStentDiaMm / 2 - R0) * Math.pow(t, 1.35); };
+const ROWS = [[0, 0], [8, 9.3], [16, 17.2], [24, 27.4], [37.2, 38.4], [48, 48]];   // [bottom, top] of every bridge, mm above the inflow edge
+const half = Math.PI / N0, halfW = half * R0, halfWc = half * rCrimp, strutLen = Math.hypot(halfW, PUB.halfCellHeightMm);
+const crimpRow = (a, b) => { const ax = b - a, arc = half * rFree((a + b) / 2), dr = rFree(b) - rFree(a); return Math.sqrt(ax * ax + arc * arc + dr * dr - halfWc * halfWc); };   // crimped height of the struts between two rows
+let lowerCrimp = 0, upperCrimp = 0;
+for (let i = 0; i < 5; i++) { const h = crimpRow(ROWS[i][1], ROWS[i + 1][0]); if (i < 3) lowerCrimp += h; else upperCrimp += h; }
+lowerCrimp += (ROWS[1][1] - ROWS[1][0]) + (ROWS[2][1] - ROWS[2][0]); upperCrimp += (ROWS[3][1] - ROWS[3][0]) + (ROWS[4][1] - ROWS[4][0]);
+const halfHc = crimpRow(0, PUB.halfCellHeightMm), stretchLower = lowerCrimp / lowerExp, stretchUpper = upperCrimp / upperExp;   // crimped / expanded height
+const tabMm = 2.2;                                                           // ESTIMATE: retainer tab beyond the crown peak
+const GEO = Object.freeze({ rCrimp, strutLen, halfW, halfWc, halfHc, stretchLower, stretchUpper, lowerExp, lowerCrimp, upperExp, upperCrimp, crimpLen: lowerCrimp + upperCrimp, freeLen: PUB.stentHeightMm, tabMm, rows: ROWS });
 export const GEOMETRY = GEO;
 export const PUBLISHED = Object.freeze(PUB);
 // public references behind the PUBLIC tags
@@ -74,8 +75,9 @@ const SPEC = [
   // --- derived ---
   ['frameCrimpRadiusMm', r2(GEO.rCrimp), 'mm', 'crimped frame radius = capsule bore (OD - 2 x wall) with running clearance', SRC.DERIVED],
   ['strutLenMm', r2(GEO.strutLen), 'mm', 'length of one inflow-lattice strut (9 cells of 27 mm circumference, 8 mm half cell)', SRC.DERIVED],
-  ['stretchLower', r2(GEO.stretchLower), '-', 'crimped / expanded axial pitch of the inflow lattice (struts keep their length)', SRC.DERIVED],
-  ['frameCrimpLenMm', r1(GEO.crimpLen), 'mm', 'crimped stent length (inflow lattice stretched, crown posts straightened)', SRC.DERIVED],
+  ['stretchLower', r2(GEO.stretchLower), '-', 'crimped / expanded height of the lattice below the commissures (struts keep their length)', SRC.DERIVED],
+  ['stretchUpper', r2(GEO.stretchUpper), '-', 'the same for the crown, which flares from 27 to 44 mm', SRC.DERIVED],
+  ['frameCrimpLenMm', r1(GEO.crimpLen), 'mm', 'crimped stent length: all four rows of cells stretched', SRC.DERIVED],
   ['frameFreeLenMm', GEO.freeLen, 'mm', 'expanded stent length (= stent height)', SRC.PUBLIC],
   ['capsuleTravelMm', r1(GEO.crimpLen + GEO.tabMm), 'mm', 'capsule retraction that frees the retainer tabs (100% on the wheel)', SRC.DERIVED],
   ['releaseRampMm', r1(GEO.halfHc), 'mm', 'a cell opens over one crimped half-cell of capsule travel (its upper node must clear the mouth)', SRC.DERIVED],
@@ -93,8 +95,8 @@ const SPEC = [
   ['cofSlopePerMm', 0.06, '1/mm', 'relative fall of the chronic outward force per mm of annulus diameter across the use range', SRC.EST],
   ['gripForceScaleN', 26, 'N', 'radial force at which the frame grips ~63% (grip = 1-exp(-F/scale))', SRC.EST],
   // --- estimates: seating ---
-  ['seatDropMm', 3.7, 'mm', 'depth the inflow edge settles to once the frame wedges in the root', SRC.EST],
-  ['foreshortCouplingMm', 0.35, '-', 'fraction of the inflow-lattice shortening that pulls an UN-gripped inflow edge up toward the aorta (tabs are fixed)', SRC.EST],
+  ['seatDropMm', 4.2, 'mm', 'depth the inflow edge settles to once the frame wedges in the root', SRC.EST],
+  ['foreshortCouplingMm', 0.16, '-', 'fraction of the frame shortening that pulls an UN-gripped inflow edge up toward the aorta (the tabs are fixed)', SRC.EST],
   ['kPressMm', 1.8, 'mm per unit', 'depth shift per unit of system forward pressure above/below neutral (0.5)', SRC.EST],
   ['kWireMm', 1.5, 'mm per unit', 'depth shift per unit of wire tension above/below neutral (0.3), at wire stiffness 1.0', SRC.EST],
   ['wireStiffness', 1.0, '-', 'default wire stiffness factor (1 = pre-shaped super stiff; >1 stiffer)', SRC.EST],
@@ -148,7 +150,7 @@ export const mmFromFractionRate = (df) => df * C.capsuleTravelMm; // fraction/s 
 
 // ---------------------------------------------------------------- axial coordinates (expanded u <-> crimped x), per section
 // u: height above the inflow edge on the expanded frame (0..48). x: the same material point measured along the crimped frame.
-export function stretchAt(u) { return 1 + (GEO.stretchLower - 1) * (1 - smooth(GEO.lowerExp - 2, GEO.lowerExp + 2, u)); }
+export function stretchAt(u) { return GEO.stretchLower + (GEO.stretchUpper - GEO.stretchLower) * smooth(GEO.lowerExp - 2, GEO.lowerExp + 2, u); }
 export function crimpCoord(u) { // x(u) = integral of stretch: closed form of the smooth blend is not needed, 0.5 mm Simpson is exact enough
   if (u <= 0) return 0; let n = Math.max(2, Math.ceil(u / 0.5)); if (n % 2) n++; let s = 0; const h = u / n;
   for (let i = 0; i <= n; i++) { const w = i === 0 || i === n ? 1 : (i % 2 ? 4 : 2); s += w * stretchAt(i * h); } return s * h / 3;
@@ -178,11 +180,7 @@ export function inflowRadius(rMm) { // radius of the inflow section, ignoring th
 }
 export const oversizePct = () => (C.frameFreeRadiusMm / C.annulusRadiusMm - 1) * 100;
 // free radius of the expanded frame at height u (mm above the inflow edge): straight 27 mm to the commissures, then the crown flares to 44 mm
-export function freeRadius(u) {
-  if (u <= GEO.lowerExp) return R0;
-  const t = smooth(GEO.lowerExp, GEO.freeLen, u); const Rtop = PUB.aorticStentDiaMm / 2;
-  return R0 + (Rtop - R0) * Math.pow(t, 1.35);
-}
+export const freeRadius = rFree;
 // chronic outward force of the frame against an annulus of diameter d (teaching shape: consistent across the range, slightly falling with diameter)
 export function chronicOutwardForce(dMm = 2 * C.annulusRadiusMm) {
   const t = clamp((dMm - PUB.annulusMinMm) / (PUB.annulusMaxMm - PUB.annulusMinMm), -0.5, 1.5);

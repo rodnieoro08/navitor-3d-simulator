@@ -1,381 +1,262 @@
-// FlexNav delivery system (named parts) + the Navitor Vision valve, built from the published geometry (see physics.js PUBLISHED / GEOMETRY):
-// 9-cell nitinol diamond lattice, 48 mm stent, commissure attachment features at 24 mm, three retainer tabs on the crown, NaviSeal inner and outer
-// polyethylene cuffs (outer cuff 10 mm), three bovine-pericardium leaflets, three tantalum Vision markers 3 mm above the inflow edge under the commissures.
+// FlexNav delivery system (named parts) + the Navitor Vision valve, built from the published geometry (physics.js: PUBLISHED / GEOMETRY) and IFU figures 2 and 3:
+// 36-cell nitinol lattice (4 rows of 9), nine crown peaks, three retainer tabs in line with the commissures, NaviSeal inner and outer cuffs, three pericardial
+// leaflets, three 1.5 mm Vision markers 3 mm above the inflow edge, one under each commissure.
 import * as THREE from 'three';
 import { D2R, clamp, lerp, smooth } from './util.js';
 import { anatMat, fluMat, fluTube } from './scene.js';
 import { Centreline, CL } from './centreline.js';
 import { VarTube } from './tube.js';
-import { R_ANN, sinusProfile } from './anatomy.js';
+import { R_ANN, sinusProfile, lvProfile } from './anatomy.js';
 import * as PH from './physics.js';
 
 const G = PH.GEOMETRY, PUB = PH.PUBLISHED;
-// capsule OD 6.3 mm (IFU, FlexNav LG); the valve crimps to the capsule bore. Lcap = crimped stent + tabs + retainer, rounded.
-export const DEV = { noseL: 22, Lv: G.freeLen, Lcap: Math.ceil(G.crimpLen + G.tabMm + 4), Rn: PUB.capsuleOdMm / 2, Rshaft: 2.3, Rsheath: PUB.capsuleOdMm / 2 - 0.1, Rinner: 1.4, total: 1000, seg: 4,
-  rCrimp: G.rCrimp, capWall: 0.4, strutW: 0.42, strutT: 0.3, markerU: PUB.markerHeightMm, cells: PUB.inflowStruts, commAz: [20, 140, 260], tabAz: [80, 200, 320] };
+// capsule OD 6.3 mm (IFU, FlexNav LG). Lcap = crimped stent + tabs + retainer, rounded up.
+export const DEV = { noseL: 22, Lv: G.freeLen, Lcap: Math.ceil(G.crimpLen + G.tabMm + 5), Rn: PUB.capsuleOdMm / 2, Rshaft: 2.3, Rsheath: PUB.capsuleOdMm / 2 - 0.1, Rinner: 1.2, total: 1000, seg: 4,
+  rCrimp: G.rCrimp, capWall: 0.4, strutW: 0.42, strutT: 0.32, markerU: PUB.markerHeightMm, markerD: 1.5, cells: PUB.inflowStruts, commAz: [0, 120, 240], tabAz: [0, 120, 240] };
 export const PARTS = {
-  sheath: { name: 'Integrated hydrophilic sheath', info: '15 F equivalent, 30 cm working length, hydrophilic-coated. Part of the system - no separate large introducer. Rotate it together with the system as it enters.' },
-  outerShaft: { name: 'Outer shaft', info: 'Carries the flex and torque. The stability layer lets the distal end move freely inside the integrated sheath. Under-flexed in the arch it rides the greater curve.' },
-  capsule: { name: 'Valve capsule (6.3 mm)', info: 'Holds the crimped valve. Retracts proximally with the deployment / re-sheath wheel - the annulus end (inflow) is released first.' },
-  capsuleMarker: { name: 'Capsule marker band', info: 'Radiopaque ring at the capsule mouth. Shows how far the capsule has been withdrawn (extent of deployment).' },
-  innerShaft: { name: 'Inner shaft + retainer receptacle', info: 'The valve rides on it; the three retainer tabs sit in the receptacle until the capsule has fully retracted.' },
-  innerMarker: { name: 'Inner-shaft marker band', info: 'Line it up with the annulus before you start to uncover the valve.' },
-  nosecone: { name: 'Radiopaque nosecone', info: 'Atraumatic tip with the 0.035" wire exit on its axis. Closed again with the macro slide only - never with the deployment wheel.' },
-  visionMarkers: { name: 'Vision markers (3 x tantalum)', info: 'Three radiopaque tantalum markers between the inner and outer cuff, 3 mm above the inflow edge, one under each commissure. When the markers are level with the annulus the valve sits 3 mm deep. Their spacing shows the rotation.' },
-  frame: { name: 'Nitinol stent (9-cell lattice)', info: 'Self-expanding, radiopaque nitinol: 9 small cells at the non-flared 27 mm inflow, large open cells above for coronary access, a crown that flares to 44 mm free (held by the aorta in situ), 48 mm tall. It foreshortens about 4 mm as the inflow lattice opens.' },
-  posts: { name: 'Commissure attachment features', info: 'Three slotted CAF posts at 24 mm carry the leaflet commissures. Line them up with the native commissures to keep coronary access (large cells face the ostia).' },
-  cuff: { name: 'NaviSeal cuff (inner + outer)', info: 'Polyethylene fabric: inner cuff lines the inflow, the 10 mm outer cuff fills voids against the calcified annulus and moves with the cardiac cycle to mitigate PVL.' },
-  leaflets: { name: 'Intra-annular pericardial leaflets', info: 'Bovine pericardium, Linx anticalcification. They work as soon as they are unsheathed (haemodynamics are stable at the 80% lock); after release they open and close with every beat.' },
+  frame: { name: 'Nitinol frame', info: '36 cells in four rows of nine. It springs open by itself as the capsule is pulled back, inflow end first.' },
+  cuff: { name: 'NaviSeal cuff', info: 'Fabric inside and outside the frame. The outer cuff fills gaps against the calcified annulus to reduce leak.' },
+  leaflets: { name: 'Pericardial leaflets', info: 'Three bovine leaflets inside the annulus. They work as soon as they are out of the capsule.' },
+  visionMarkers: { name: 'Vision markers', info: 'Three tantalum dots, 3 mm above the inflow edge, one under each commissure. They show depth and rotation on fluoroscopy.' },
+  posts: { name: 'Commissure posts', info: 'Three slotted plates that hold the leaflet commissures. Line them up with the native commissures to keep the coronaries easy to reach.' },
+  tabs: { name: 'Retainer tabs', info: 'Three tabs on the crown, in line with the commissures. They hold the valve to the system until the capsule is fully back.' },
+  capsule: { name: 'Valve capsule', info: 'Covers the crimped valve (6.3 mm across). The deployment wheel pulls it back.' },
+  capsuleMarker: { name: 'Capsule marker band', info: 'Radiopaque ring at the mouth of the capsule. It shows how far the valve is uncovered.' },
+  innerMarker: { name: 'Inner shaft marker', info: 'Line this band up with the annulus before you deploy.' },
+  innerShaft: { name: 'Inner shaft and retainer', info: 'The valve rides on the inner shaft. The three tabs sit in the retainer.' },
+  nosecone: { name: 'Nosecone', info: 'Soft radiopaque tip that follows the wire. It is closed again with the macro slide, never with the deployment wheel.' },
+  outerShaft: { name: 'Outer shaft', info: 'Carries your push, pull and rotation. A stability layer lets it slide inside the integrated sheath.' },
+  sheath: { name: 'Integrated sheath', info: 'Hydrophilic sheath that comes with the system, so no larger separate sheath is needed.' },
 };
 
-// procedural woven-fabric texture for the NaviSeal cuff (no network: drawn on a canvas)
+const rndTex = (() => { let a = 77; return () => { a = (a * 16807) % 2147483647; return a / 2147483647; }; })();
+// woven polyester: drawn on a canvas, no network
 function weaveTexture() {
-  if (typeof document === 'undefined') return null;
-  const n = 256, c = document.createElement('canvas'); c.width = c.height = n; const ctx = c.getContext('2d');
-  ctx.fillStyle = '#eceae4'; ctx.fillRect(0, 0, n, n);
-  for (let y = 0; y < n; y += 4) for (let x = 0; x < n; x += 4) { const over = ((x >> 2) + (y >> 2)) % 2 === 0; const v = 214 + (over ? 22 : 0) + Math.round((Math.random() - 0.5) * 14); ctx.fillStyle = `rgb(${v},${v - 2},${v - 8})`; ctx.fillRect(x, y, 4, 4); ctx.fillStyle = 'rgba(0,0,0,0.08)'; if (over) ctx.fillRect(x, y + 3, 4, 1); else ctx.fillRect(x + 3, y, 1, 4); }
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(18, 3); t.anisotropy = 4; t.colorSpace = THREE.SRGBColorSpace; return t;
+  if (typeof document === 'undefined') return null; const n = 256, c = document.createElement('canvas'); c.width = c.height = n; const ctx = c.getContext('2d'); ctx.fillStyle = '#eceae4'; ctx.fillRect(0, 0, n, n);
+  for (let y = 0; y < n; y += 4) for (let x = 0; x < n; x += 4) { const over = ((x >> 2) + (y >> 2)) % 2 === 0, v = 216 + (over ? 22 : 0) + Math.round((rndTex() - 0.5) * 12); ctx.fillStyle = `rgb(${v},${v - 1},${v - 6})`; ctx.fillRect(x, y, 4, 4); ctx.fillStyle = 'rgba(0,0,0,0.09)'; if (over) ctx.fillRect(x, y + 3, 4, 1); else ctx.fillRect(x + 3, y, 1, 4); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(16, 2); t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 function pericardiumTexture() {
-  if (typeof document === 'undefined') return null;
-  const n = 256, c = document.createElement('canvas'); c.width = c.height = n; const ctx = c.getContext('2d');
-  ctx.fillStyle = '#e7dcb6'; ctx.fillRect(0, 0, n, n);
-  for (let i = 0; i < 900; i++) { const x = Math.random() * n, y = Math.random() * n, r = 4 + Math.random() * 14; const g = ctx.createRadialGradient(x, y, 0, x, y, r); const k = Math.random() < 0.5 ? 'rgba(200,180,130,0.18)' : 'rgba(255,250,235,0.16)'; g.addColorStop(0, k); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g; ctx.fillRect(x - r, y - r, 2 * r, 2 * r); }
-  for (let i = 0; i < 90; i++) { ctx.strokeStyle = 'rgba(190,170,120,0.12)'; ctx.lineWidth = 0.6 + Math.random(); ctx.beginPath(); const x = Math.random() * n, y = Math.random() * n; ctx.moveTo(x, y); ctx.bezierCurveTo(x + 20, y - 10 + Math.random() * 20, x + 40, y + 10 - Math.random() * 20, x + 70, y); ctx.stroke(); }
+  if (typeof document === 'undefined') return null; const n = 256, c = document.createElement('canvas'); c.width = c.height = n; const ctx = c.getContext('2d'); ctx.fillStyle = '#eadfb8'; ctx.fillRect(0, 0, n, n);
+  for (let i = 0; i < 900; i++) { const x = rndTex() * n, y = rndTex() * n, r = 4 + rndTex() * 14, g = ctx.createRadialGradient(x, y, 0, x, y, r), k = rndTex() < 0.5 ? 'rgba(200,180,130,0.16)' : 'rgba(255,250,235,0.16)'; g.addColorStop(0, k); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g; ctx.fillRect(x - r, y - r, 2 * r, 2 * r); }
+  for (let i = 0; i < 110; i++) { ctx.strokeStyle = 'rgba(186,166,116,0.13)'; ctx.lineWidth = 0.6 + rndTex(); ctx.beginPath(); const x = rndTex() * n, y = rndTex() * n; ctx.moveTo(x, y); ctx.bezierCurveTo(x + 20, y - 10 + rndTex() * 20, x + 40, y + 10 - rndTex() * 20, x + 70, y); ctx.stroke(); }
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(2, 1); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
+let weaveT = null; const weave = () => weaveT || (weaveT = weaveTexture());
 const phys = (o) => { const m = new THREE.MeshPhysicalMaterial(o); m.side = THREE.DoubleSide; return m; };
+const NPROF = 8;                                             // strut cross-section: rounded rectangle
+const PROF = Array.from({ length: NPROF }, (_, i) => { const a = (i + 0.5) / NPROF * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), k = Math.pow(c ** 4 + s ** 4, 0.25), x = c / k, y = s / k, nx = x ** 3, ny = y ** 3, l = Math.hypot(nx, ny); return [x, y, nx / l, ny / l]; });
 
 export class Device {
-  constructor(scene, reg, F, P, rootGroup) {
+  constructor(scene, reg, F, P) {
     this.scene = scene; this.reg = reg; this.F = F; this.P = P; this.path = P.path; this.lm = P.lm;
     this.parts = {}; for (const k in PARTS) this.parts[k] = [];
-    this.hl = null; this.t = 0;
-    const cyl = new THREE.CylinderGeometry(1, 1, 1, 12, 1, false);
-    // ---------------- materials (anatomy / 3D view) ----------------
+    this.hl = null; this.t = 0; this.heave = 0;
+    // ---------------- materials (3D view) ----------------
+    const metal = (color, rough) => phys({ color, roughness: rough, metalness: 1.0, envMapIntensity: 1.25 });
     this.matA = {
-      sheath: phys({ color: 0x3f8fe8, roughness: 0.35, metalness: 0.0, clearcoat: 0.6, clearcoatRoughness: 0.2, transparent: true, opacity: 0.55 }),
-      outerShaft: phys({ color: 0x2f6fd0, roughness: 0.4, metalness: 0.05, clearcoat: 0.5, transparent: true, opacity: 0.68 }),
-      capsule: phys({ color: 0xf4f7fb, roughness: 0.42, metalness: 0.0, clearcoat: 0.35, clearcoatRoughness: 0.3, transparent: true, opacity: 0.72 }),
-      innerShaft: phys({ color: 0xf3f5f8, roughness: 0.5 }),
-      nosecone: phys({ color: 0xffffff, roughness: 0.32, clearcoat: 0.7, clearcoatRoughness: 0.2, transparent: true, opacity: 0.78 }), noseOutline: anatMat(0x1b2431, 0.45, { rough: 1, metal: 0 }), tipHole: anatMat(0x04100e, 1),
-      capsuleMarker: phys({ color: 0xcfa14a, roughness: 0.3, metalness: 1.0 }), innerMarker: phys({ color: 0xd98a3f, roughness: 0.3, metalness: 1.0 }),
-      vision: phys({ color: 0x6f7378, roughness: 0.35, metalness: 1.0 }), visionCross: phys({ color: 0xb8bcc2, roughness: 0.3, metalness: 1.0 }),
-      posts: phys({ color: 0xd5dae1, roughness: 0.3, metalness: 1.0 }),
-      cuff: phys({ color: 0xf2f0ea, roughness: 0.92, metalness: 0, sheen: 0.8, sheenRoughness: 0.7, sheenColor: 0xffffff, transparent: true, opacity: 0.97, map: weaveTexture() }),
-      cuffIn: phys({ color: 0xf6f4ee, roughness: 0.9, sheen: 0.5, sheenColor: 0xffffff, transparent: true, opacity: 0.9, map: weaveTexture() }),
-      leaflets: phys({ color: 0xe9dfb9, roughness: 0.48, metalness: 0, sheen: 0.45, sheenRoughness: 0.5, sheenColor: 0xfff3d6, clearcoat: 0.25, clearcoatRoughness: 0.4, transparent: true, opacity: 0.96, map: pericardiumTexture() }),
-      frame: phys({ color: 0xdadfe6, roughness: 0.26, metalness: 1.0 }), foot: phys({ color: 0xc9ced6, roughness: 0.3, metalness: 1.0 }), bead: phys({ color: 0xe2e6ec, roughness: 0.22, metalness: 1.0 }),
+      sheath: phys({ color: 0x3b86dd, roughness: 0.32, clearcoat: 0.7, clearcoatRoughness: 0.2, transparent: true, opacity: 0.72 }),
+      outerShaft: phys({ color: 0x2c65c4, roughness: 0.36, clearcoat: 0.6, transparent: true, opacity: 0.78 }),
+      capsule: phys({ color: 0x3a444f, roughness: 0.28, clearcoat: 0.9, clearcoatRoughness: 0.18, transparent: true, opacity: 0.42 }),
+      innerShaft: phys({ color: 0xe8e2cf, roughness: 0.45 }), retCone: phys({ color: 0xf7f8fa, roughness: 0.4 }), retainer: metal(0xc6ccd4, 0.28),
+      nosecone: phys({ color: 0xffffff, roughness: 0.32, clearcoat: 0.7, clearcoatRoughness: 0.2, transparent: true, opacity: 0.86 }), noseRim: new THREE.MeshBasicMaterial({ color: 0x141c28, transparent: true, opacity: 0.55, side: THREE.BackSide }), tipHole: anatMat(0x04100e, 1),
+      capsuleMarker: metal(0x4b7fd6, 0.32), innerMarker: metal(0xe0a052, 0.28), vision: metal(0x5f646b, 0.35), visionCross: metal(0xc9ced6, 0.25), posts: metal(0xd9dee6, 0.26), stitch: phys({ color: 0xfdfcf7, roughness: 0.8 }),
+      cuff: phys({ color: 0xd9d6cd, roughness: 0.95, envMapIntensity: 0.6, sheen: 0.35, sheenRoughness: 0.7, sheenColor: new THREE.Color(0xffffff), transparent: true, opacity: 0.93, map: weave(), bumpMap: weave(), bumpScale: 1.6 }),
+      cuffIn: phys({ color: 0xd2cfc6, roughness: 0.95, envMapIntensity: 0.6, sheen: 0.25, sheenColor: new THREE.Color(0xffffff), transparent: true, opacity: 0.95, map: weave(), bumpMap: weave(), bumpScale: 1.4 }),
+      leaflets: phys({ color: 0xe6d9ac, envMapIntensity: 0.7, roughness: 0.5, sheen: 0.45, sheenRoughness: 0.5, sheenColor: new THREE.Color(0xfff3d6), clearcoat: 0.3, clearcoatRoughness: 0.4, map: pericardiumTexture() }),
+      frame: metal(0xd7dce3, 0.24), tabs: metal(0xe6eaf0, 0.2),
     };
-    for (const k of ['sheath', 'capsule', 'cuff', 'cuffIn', 'leaflets', 'outerShaft', 'nosecone']) this.matA[k].depthWrite = this.matA[k].opacity >= 0.95;
     this.cl = new Centreline(F, P.path);
-    const tube = (id, maxRings, anat, flu, radial = 14) => { const t = new VarTube(maxRings, radial); const m = new THREE.Mesh(t.geo, anat); m.userData.part = id; scene.add(m); reg.add(m, { anat, flu, group: 'device' }); this.parts[id].push(m); m.userData.tube = t; return t; };
-    this.tSheath = tube('sheath', 520, this.matA.sheath, fluTube(0.045, 0.45));
-    this.tShaft = tube('outerShaft', 40, this.matA.outerShaft, fluTube(0.07, 0.4));
-    this.tCap = tube('capsule', 60, this.matA.capsule, fluTube(0.16, 0.3), 18);
-    this.tInner = tube('innerShaft', 60, this.matA.innerShaft, fluTube(0.14, 0.4));
-    this.matA.noseOutline.side = THREE.FrontSide;
-    this.tNose = tube('nosecone', 60, this.matA.nosecone, fluTube(0.22, 0.3), 18);
-    this.tNoseOut = tube('nosecone', 60, this.matA.noseOutline, null, 18);
-    const solo = (id, a, f, geo = cyl) => { const m = new THREE.Mesh(geo, a); scene.add(m); reg.add(m, { anat: a, flu: f, group: 'device' }); m.userData.part = id; this.parts[id].push(m); return m; };
-    this.tipHole = solo('nosecone', this.matA.tipHole, fluMat(0));
-    this.capMarker = solo('capsuleMarker', this.matA.capsuleMarker, fluMat(0.95));
-    this.innerMarker = solo('innerMarker', this.matA.innerMarker, fluMat(0.9));
-    // Vision markers: tantalum disc (axis radial) + a raised cross; the disc mesh carries the legacy `vision[k].matrix` used by the tests
-    const disc = new THREE.CylinderGeometry(1, 1, 1, 16);
-    this.vision = [0, 1, 2].map(() => solo('visionMarkers', this.matA.vision, fluMat(1.0), disc));
-    const bar = new THREE.BoxGeometry(1, 1, 1);
-    this.visionCross = [0, 1, 2].map(() => [solo('visionMarkers', this.matA.visionCross, null, bar), solo('visionMarkers', this.matA.visionCross, null, bar)]);
-    // CAF posts: short tubes along the commissure line (legacy postPts: index 0 is at the inflow rim, so its azimuth = the marker azimuth)
-    this.posts = [0, 1, 2].map(() => { const t = new VarTube(12, 8); const m = new THREE.Mesh(t.geo, this.matA.posts); m.userData.part = 'posts'; m.userData.tube = t; scene.add(m); reg.add(m, { anat: this.matA.posts, flu: fluTube(0.7, 0.4), group: 'device' }); this.parts.posts.push(m); return m; });
-    this.postPts = [0, 1, 2].map(() => Array.from({ length: 9 }, () => new THREE.Vector3()));
-    this.crimpBody = new VarTube(40, 12); { const m = new THREE.Mesh(this.crimpBody.geo, this.matA.cuff); m.userData.part = 'frame'; scene.add(m); reg.add(m, { anat: null, flu: fluTube(0.1, 0.55), group: 'device' }); this.parts.frame.push(m); }
-    // ---------------- lattice (precomputed in (u, psi) space) ----------------
-    this.nC = DEV.cells; this.nRows = 4; this.buildLattice();
-    const mkI = (id, count, geo, anat, flu) => { const m = new THREE.InstancedMesh(geo, anat, count); m.count = 0; m.userData.part = id; scene.add(m); reg.add(m, { anat, flu, group: 'device' }); this.parts[id].push(m); return m; };
-    this.struts = mkI('frame', this.segTotal + 8, new THREE.BoxGeometry(1, 1, 1), this.matA.frame, fluMat(0.34));
-    this.joints = mkI('frame', this.nodes.length + 8, new THREE.SphereGeometry(1, 10, 8), this.matA.frame, null);
-    this.feet = mkI('frame', 9, new THREE.SphereGeometry(1, 10, 8), this.matA.foot, fluMat(0.75));                // suture eyelets at the 9 inflow apices
-    this.eyelets = mkI('posts', 3, new THREE.BoxGeometry(1, 1, 1), this.matA.posts, fluMat(0.5));               // 3 slotted CAF plates
-    this.eyeSlots = mkI('posts', 6, new THREE.BoxGeometry(1, 1, 1), anatMat(0x2b3138, 1, { rough: 0.6 }), null);
-    this.beads = mkI('frame', 3, new THREE.SphereGeometry(1, 12, 10), this.matA.bead, fluMat(1.0));            // 3 retainer tabs
-    this.tabNecks = mkI('frame', 3, new THREE.CylinderGeometry(1, 1, 1, 10), this.matA.bead, fluMat(0.8));
-    const dyn = (id, nu, nv, a, f) => {
-      const g = new THREE.BufferGeometry(); const pos = new Float32Array((nu + 1) * (nv + 1) * 3); g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
-      const uv = new Float32Array((nu + 1) * (nv + 1) * 2); for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) { const q = (i * (nv + 1) + j) * 2; uv[q] = i / nu; uv[q + 1] = j / nv; } g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-      const idx = []; for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { const p = i * (nv + 1) + j, q = p + nv + 1; idx.push(p, q, p + 1, q, q + 1, p + 1); } g.setIndex(idx);
-      const m = new THREE.Mesh(g, a); scene.add(m); reg.add(m, { anat: a, flu: f, group: 'device', show: false }); m.userData.part = id; this.parts[id].push(m); m.userData.pos = pos; m.userData.nu = nu; m.userData.nv = nv; return m;
+    const addM = (id, geo, anat, flu, order = 0) => { const m = new THREE.Mesh(geo, anat || flu); m.userData.part = id; m.renderOrder = order; scene.add(m); reg.add(m, { anat, flu, group: 'device' }); this.parts[id].push(m); return m; };
+    const tube = (id, maxRings, anat, flu, radial = 16, order = 0) => { const t = new VarTube(maxRings, radial); addM(id, t.geo, anat, flu, order).userData.tube = t; return t; };
+    this.tSheath = tube('sheath', 520, this.matA.sheath, fluTube(0.05, 0.45), 16, 6);
+    this.tShaft = tube('outerShaft', 40, this.matA.outerShaft, fluTube(0.07, 0.4), 16, 6);
+    this.tInner = tube('innerShaft', 70, this.matA.innerShaft, fluTube(0.1, 0.4));
+    this.tRetCone = tube('innerShaft', 12, this.matA.retCone, fluTube(0.05, 0.4)); this.tRet = tube('innerShaft', 12, this.matA.retainer, fluTube(0.3, 0.4));
+    this.tCap = tube('capsule', 70, this.matA.capsule, fluTube(0.1, 0.25), 24, 8);
+    this.tNose = tube('nosecone', 60, this.matA.nosecone, fluTube(0.2, 0.3), 24, 7); this.tNoseRim = tube('nosecone', 60, this.matA.noseRim, null, 24, 5);
+    const cyl = new THREE.CylinderGeometry(1, 1, 1, 24, 1, false);
+    this.tipHole = addM('nosecone', cyl, this.matA.tipHole, null, 9); this.capMarker = addM('capsuleMarker', cyl, this.matA.capsuleMarker, fluMat(0.55), 9); this.innerMarker = addM('innerMarker', cyl, this.matA.innerMarker, fluMat(0.5), 4);
+    this.vision = [0, 1, 2].map(() => addM('visionMarkers', cyl, this.matA.vision, fluMat(0.75), 5));
+    const bar = new THREE.BoxGeometry(1, 1, 1); this.visionCross = [0, 1, 2].map(() => [addM('visionMarkers', bar, this.matA.visionCross, null, 5), addM('visionMarkers', bar, this.matA.visionCross, null, 5)]);
+    this.crimpBody = new VarTube(40, 12); addM('frame', this.crimpBody.geo, null, fluTube(0.09, 0.55));
+    // ---------------- lattice ----------------
+    this.buildLattice();
+    { const nv = this.ringN * NPROF; this.sPos = new Float32Array(nv * 3); this.sNor = new Float32Array(nv * 3); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(this.sPos, 3).setUsage(THREE.DynamicDrawUsage)); g.setAttribute('normal', new THREE.BufferAttribute(this.sNor, 3).setUsage(THREE.DynamicDrawUsage));
+      const idx = []; for (const e of this.edges) for (let i = 0; i < e.ns; i++) for (let j = 0; j < NPROF; j++) { const a = (e.r0 + i) * NPROF + j, b = (e.r0 + i) * NPROF + (j + 1) % NPROF, c = a + NPROF, d = b + NPROF; idx.push(a, c, b, b, c, d); } g.setIndex(idx);
+      this.struts = addM('frame', g, this.matA.frame, fluTube(0.2, 0.35), 3); }
+    const inst = (id, count, geo, anat, flu, order = 3) => { const m = new THREE.InstancedMesh(geo, anat, count); m.userData.part = id; m.renderOrder = order; scene.add(m); reg.add(m, { anat, flu, group: 'device' }); this.parts[id].push(m); return m; };
+    const sph = new THREE.SphereGeometry(1, 12, 10);
+    this.eyelets = inst('frame', DEV.cells * 2, sph, this.matA.frame, fluMat(0.12));                        // the split foot of each of the nine inflow points
+    { const s = new THREE.Shape(); const w = 1.05, h = 2.05, r = 0.45; s.moveTo(-w + r, -h); s.lineTo(w - r, -h); s.quadraticCurveTo(w, -h, w, -h + r); s.lineTo(w, h - r); s.quadraticCurveTo(w, h, w - r, h); s.lineTo(-w + r, h); s.quadraticCurveTo(-w, h, -w, h - r); s.lineTo(-w, -h + r); s.quadraticCurveTo(-w, -h, -w + r, -h);
+      const hole = (x, y, a, b) => { const q = new THREE.Path(); q.moveTo(x - a, y - b); q.lineTo(x - a, y + b); q.lineTo(x + a, y + b); q.lineTo(x + a, y - b); q.closePath(); s.holes.push(q); }; for (const x of [-0.42, 0.42]) for (const y of [0.15, 1.2]) hole(x, y, 0.26, 0.36); hole(0, -1.12, 0.62, 0.36);
+      const g = new THREE.ExtrudeGeometry(s, { depth: 0.36, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.06, bevelSegments: 2, curveSegments: 6 }); g.translate(0, 0, -0.18); this.cafs = inst('posts', 3, g, this.matA.posts, fluMat(0.16)); }
+    this.tabDisc = inst('tabs', 3, new THREE.CylinderGeometry(1, 1, 1, 24), this.matA.tabs, fluMat(0.3)); this.tabNeck = inst('tabs', 3, new THREE.CylinderGeometry(1, 1, 1, 10), this.matA.tabs, fluMat(0.2));
+    this.stitches = inst('cuff', this.stitchAt.length, new THREE.CapsuleGeometry(0.5, 1, 3, 8), this.matA.stitch, null, 4);
+    const dyn = (id, nu, nv, a, f, order) => {
+      const g = new THREE.BufferGeometry(), pos = new Float32Array((nu + 1) * (nv + 1) * 3), uv = new Float32Array((nu + 1) * (nv + 1) * 2), idx = []; g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+      for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) { const q = (i * (nv + 1) + j) * 2; uv[q] = i / nu; uv[q + 1] = j / nv; } g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { const p = i * (nv + 1) + j, q = p + nv + 1; idx.push(p, q, p + 1, q, q + 1, p + 1); } g.setIndex(idx);
+      const m = addM(id, g, a, f, order); Object.assign(m.userData, { pos, nu, nv, show: false }); return m;
     };
-    this.cuff = dyn('cuff', 72, 8, this.matA.cuff, fluMat(0.16));
-    this.cuffIn = dyn('cuff', 72, 6, this.matA.cuffIn, fluMat(0.08));
-    this.leaf = [0, 1, 2].map(() => dyn('leaflets', 18, 10, this.matA.leaflets, fluMat(0.1)));
-    this.wireTube = new VarTube(1100, 8);
-    this.wireMesh = new THREE.Mesh(this.wireTube.geo, phys({ color: 0xd9e2ee, roughness: 0.35, metalness: 0.9 }));
-    scene.add(this.wireMesh); reg.add(this.wireMesh, { anat: this.wireMesh.material, flu: fluTube(0.36, 0.35), group: 'device' });
-    this.wireKey = ''; this.tmp = new THREE.Vector3();
-    this.ncc = F.cuspAz.NCC; this.lcc = F.cuspAz.LCC;
+    this.cuff = dyn('cuff', 108, 10, this.matA.cuff, fluMat(0.022), 5); this.cuffIn = dyn('cuff', 108, 8, this.matA.cuffIn, fluMat(0.016), 2);
+    this.leaf = [0, 1, 2].map(() => dyn('leaflets', 28, 14, this.matA.leaflets, fluMat(0.02), 1));
+    this.wireTube = new VarTube(1100, 8); const wm = phys({ color: 0xdfe6ef, roughness: 0.25, metalness: 1, envMapIntensity: 1.2 });
+    this.wireMesh = new THREE.Mesh(this.wireTube.geo, wm); this.wireMesh.renderOrder = 4; scene.add(this.wireMesh); reg.add(this.wireMesh, { anat: wm, flu: fluTube(0.24, 0.35), group: 'device' }); this.wireKey = '';
     const pN = F.dir(F.cuspAz.NCC).multiplyScalar(R_ANN), pL = F.dir(F.cuspAz.LCC).multiplyScalar(R_ANN);
     this.wt = pN.clone().sub(pL); this.wtLen = this.wt.length(); this.wt.normalize(); this.pN = pN; this.pL = pL;
-    this.zTab = new Float32Array(97); this.eTab = new Float32Array(97); this.depthNow = 0; this.inRootNow = false;
+    this.zTab = new Float32Array(97); this.eTab = new Float32Array(97); this.fTab = new Float64Array(97 * 12); this.depthNow = 0; this.inRootNow = false;
+    this._a = new THREE.Vector3(); this._b = new THREE.Vector3(); this._c = new THREE.Vector3(); this.latKey = '';
   }
-  // Lattice in expanded coordinates. Rows: 0 (inflow apices, u 0), 1 (u 8), 2 (u 16), 3 (u 24, CAFs at commAz), crown: tab peaks at tabAz (u 48),
-  // free-ended inner arches between (u 45). Each strut is sampled into short straight segments so the lattice bends with the capsule.
+
+  // Lattice in expanded coordinates (u = mm above the inflow edge, psi = degrees from commissure 0). Every node row is a short bridge where two struts run together.
   buildLattice() {
-    const N = DEV.cells, step = 360 / N, h = PUB.halfCellHeightMm, nodes = [], edges = [];
-    const node = (u, psi) => { nodes.push({ u, psi: ((psi % 360) + 360) % 360 }); return nodes.length - 1; };
-    const row = (u, off) => Array.from({ length: N }, (_, i) => node(u, i * step + off));
-    const r0 = row(0, 0), r1 = row(h, step / 2), r2 = row(2 * h, 0), r3 = row(3 * h, step / 2);
-    const E = (a, b, ns, o = {}) => edges.push({ a, b, ns, ...o });
-    for (let i = 0; i < N; i++) { E(r0[i], r1[i], 3); E(r0[i], r1[(i + N - 1) % N], 3); E(r1[i], r2[(i + 1) % N], 3); E(r1[i], r2[i], 3); E(r2[i], r3[i], 3); E(r2[i], r3[(i + N - 1) % N], 3); }
-    this.cafIdx = []; this.tabIdx = []; this.archIdx = [];
-    for (let k = 0; k < 3; k++) { this.tabIdx.push(node(G.freeLen, DEV.tabAz[k])); this.archIdx.push(node(G.freeLen - 3, DEV.tabAz[k])); }
-    for (let i = 0; i < N; i++) {
-      const n3 = r3[i], psi = nodes[n3].psi, m = i % 3, k = Math.floor(i / 3);          // r3 azimuths: 20 + 40 i -> i%3 == 0 is a CAF (20 + 120 k)
-      if (m === 0) { this.cafIdx.push(n3); E(n3, this.tabIdx[k], 7, { bow: 1 }); E(n3, this.tabIdx[(k + 2) % 3], 7, { bow: -1 }); }   // CAF -> the two neighbouring tab peaks (+60 / -60 deg)
-      else E(n3, this.archIdx[k], 5, { bow: m === 1 ? 0.5 : -0.5 });                                                                  // 60 + 120 k and 100 + 120 k -> free-ended inner arch at 80 + 120 k
-    }
-    this.nodes = nodes; this.edges = edges; this.segTotal = edges.reduce((s, e) => s + e.ns, 0); this.r0 = r0; this.r1 = r1; this.r3 = r3;
+    const N = DEV.cells, step = 360 / N, edges = []; let ring = 0; const add = (e) => { e.r0 = ring; ring += e.ns + 1; edges.push(e); return e; };
+    this.rowPsi = [step / 2, 0, step / 2, 0, step / 2, 0];                                  // rows 1, 3, 5 line up with the commissures
+    for (let r = 0; r < 5; r++) for (let i = 0; i < N; i++) { const psi = this.rowPsi[r] + i * step; for (const d of [-1, 1]) add({ row: r, u0: G.rows[r][1], u1: G.rows[r + 1][0], psi0: psi, dpsi: d * step / 2, ns: r < 3 ? 9 : 11, w: 1 }); }
+    for (let r = 1; r < 5; r++) for (let i = 0; i < N; i++) { const psi = this.rowPsi[r] + i * step, comm = r === 3 && i % 3 === 0; if (comm) continue; add({ row: r, bridge: true, u0: G.rows[r][0], u1: G.rows[r][1], psi0: psi, dpsi: 0, ns: 1, w: 1.9 }); }
+    this.edges = edges; this.ringN = ring; this.diagonals = edges.filter(e => !e.bridge).length;
+    this.cellRows = 4; this.cellCount = 4 * N;                                              // closed cells: between rows 0-2, 1-3, 2-4 and 3-5
+    // stitches that fix the inner cuff to the struts around each commissure triangle
+    this.stitchAt = []; for (const e of edges) if (!e.bridge && (e.row === 1 || e.row === 2)) { const end = ((e.psi0 + e.dpsi) % 120 + 120) % 120; if (e.row === 2 && end !== 0) continue; for (let k = 1; k <= 5; k++) this.stitchAt.push([e, k / 6]); }
   }
-  latVec(s, out) {
-    const k = this.path.kap(s), w = smooth(0.0006, 0.004, k);
-    this.path.outer(s, this._o || (this._o = new THREE.Vector3()));
-    return out.copy(this._o).multiplyScalar(w).addScaledVector(this.F.ex, 1 - w).normalize();
+  strutPsi(e, t, r, w) { // the struts leave and join the bridges side by side, so the cells have the rounded almond shape of the real frame
+    if (!e.dpsi) return e.psi0; const s = Math.sign(e.dpsi), off = w * 0.98 / (Math.max(r, 1) * D2R); return e.psi0 + e.dpsi * 0.5 * (1 - Math.cos(Math.PI * t)) + s * off * (1 - smooth(0, 0.28, t)) - s * off * smooth(0.72, 1, t);
   }
   // ---------------- per-frame axial tables ----------------
-  // e(u): how far the material at expanded height u has opened (0 crimped .. 1 free); z(u): its axial distance from the inflow edge (crimped parts are stretched)
+  // e(u): how far the material at expanded height u has opened (0 crimped .. 1 free); z(u): its axial distance from the inflow edge (crimped parts are longer)
   buildAxial(rMm) {
     const zT = this.zTab, eT = this.eTab; let z = 0, prevS = 1;
-    for (let i = 0; i <= 96; i++) { const u = i * 0.5; const e = this.rel ? 1 : PH.sectionExpansion(PH.crimpCoord(u), rMm); eT[i] = e; const s = lerp(PH.stretchAt(u), 1, e); if (i) z += 0.5 * (s + prevS) / 2; prevS = s; zT[i] = z; }
+    for (let i = 0; i <= 96; i++) { const u = i * 0.5, e = this.rel ? 1 : PH.sectionExpansion(PH.crimpCoord(u), rMm); eT[i] = e; const s = lerp(PH.stretchAt(u), 1, e); if (i) z += 0.5 * (s + prevS) / 2; prevS = s; zT[i] = z; }
   }
   eAt(u) { const f = clamp(u * 2, 0, 96), i = Math.floor(f), t = f - i; return lerp(this.eTab[i], this.eTab[Math.min(96, i + 1)], t); }
-  zAt(u) { if (u <= 0) return u; const f = clamp(u * 2, 0, 96), i = Math.floor(f), t = f - i; const z = lerp(this.zTab[i], this.zTab[Math.min(96, i + 1)], t); return u > 48 ? z + (u - 48) : z; }
-  // radius of the expanded frame in situ: free radius, pinched by the annulus / held by the aortic root above the commissures
-  rSitu(u) {
-    const free = PH.freeRadius(u);
-    if (!this.inRootNow) return free;
-    const z = u - this.depthNow; const [base] = sinusProfile(z); const lumen = base + 0.25;
-    if (u <= G.lowerExp) return Math.min(free, lumen + 0.35 * (free - lumen)); // the annulus yields a little (compliance), the sinuses leave the inflow free
-    return Math.min(free, lumen);
-  }
-  rFull(u) { return this.rSitu(u); }
+  zAt(u) { if (u <= 0) return u; const f = clamp(u * 2, 0, 96), i = Math.floor(f), t = f - i, z = lerp(this.zTab[i], this.zTab[Math.min(96, i + 1)], t); return u > 48 ? z + (u - 48) : z; }
+  wallAt(u) { const z = u - this.depthNow; return z < 0 ? lvProfile(z)[0] + 0.5 * (1 - smooth(0, 9, -z)) : z > 46 ? 16.2 : sinusProfile(z)[0] + 0.5 * (1 - smooth(0, 7, z)); }   // narrowest wall radius at that height
+  // radius of the open frame in the patient: free radius, held by the annulus and by the aorta above the commissures
+  rSitu(u) { const free = PH.freeRadius(u); return this.inRootNow ? Math.min(free, this.wallAt(u) - 0.24) : free; }
   rAt(u) { return lerp(DEV.rCrimp - DEV.strutT, this.rSitu(u), this.eAt(u)); }
   capOuterR(u) { return (DEV.Rn - 0.25 * (1 - smooth(0, 1.6, u))) * (1 - (1 - (DEV.Rshaft + 0.5) / DEV.Rn) * smooth(DEV.Lcap - 5, DEV.Lcap, u)); }
   capInnerR(u) { return this.capOuterR(u) - DEV.capWall; }
-  // centre point + orthonormal frame of the valve at height u above the inflow edge (ON the capsule centreline while unreleased; the flex offset relaxes for the open part)
-  frameU(u, C, E1, E2, T) {
+  // centre and axes of the valve at height u, tabulated once per frame
+  frameAt(u, C, E1, E2, T) {
     if (this.rel) { C.copy(this.vo).addScaledVector(this.va, u); E1.copy(this.ve1); E2.copy(this.ve2); T.copy(this.va); return; }
-    const cl = this.cl, d = Math.min(CL.total - 3, Math.max(0, DEV.noseL + this.zAt(u)));
-    const w = this.bl * (1 - this.eAt(u));
-    cl.at(d, C); if (w > 1e-4) { cl.offsetAt(d, this._fo || (this._fo = new THREE.Vector3())); C.addScaledVector(this._fo, -w); }
-    cl.tan(d, T);
-    if (w > 1e-4) { this.path.tan(this.sTipNow - d, this._fp || (this._fp = new THREE.Vector3())).negate(); T.multiplyScalar(1 - w).addScaledVector(this._fp, w).normalize(); }
-    E1.copy(this.F.ex).addScaledVector(T, -this.F.ex.dot(T)); if (E1.lengthSq() < 1e-6) E1.copy(this.F.ey).addScaledVector(T, -this.F.ey.dot(T)); E1.normalize(); E2.crossVectors(T, E1);
+    const cl = this.cl, d = Math.min(CL.total - 3, Math.max(0, DEV.noseL + this.zAt(u))), w = this.bl * (1 - this.eAt(u)); cl.at(d, C);
+    if (w > 1e-4) { cl.offsetAt(d, this._a); C.addScaledVector(this._a, -w); } cl.tan(d, T);
+    if (w > 1e-4) { this.path.tan(this.sTipNow - d, this._a).negate(); T.multiplyScalar(1 - w).addScaledVector(this._a, w).normalize(); }
+    this.path.e1(clamp(this.sTipNow - d, 0, this.path.length), E1); E1.addScaledVector(T, -E1.dot(T)).normalize(); E2.crossVectors(T, E1);
+  }
+  buildFrames() { const C = new THREE.Vector3(), E1 = new THREE.Vector3(), E2 = new THREE.Vector3(), T = new THREE.Vector3(), f = this.fTab; for (let i = 0; i <= 96; i++) { this.frameAt(i * 0.5, C, E1, E2, T); const k = i * 12; f[k] = C.x; f[k + 1] = C.y; f[k + 2] = C.z; f[k + 3] = E1.x; f[k + 4] = E1.y; f[k + 5] = E1.z; f[k + 6] = E2.x; f[k + 7] = E2.y; f[k + 8] = E2.z; f[k + 9] = T.x; f[k + 10] = T.y; f[k + 11] = T.z; } }
+  axis(u, C, R, T, psi) { // centre, radial direction at azimuth psi, axis direction
+    const f = this.fTab, q = clamp(u * 2, 0, 96), i = Math.min(95, Math.floor(q)), t = q - i, a = i * 12, b = a + 12, m = 1 - t, over = u > 48 ? u - 48 : u < 0 ? u : 0, g = (k) => f[a + k] * m + f[b + k] * t;
+    T.set(g(9), g(10), g(11)); C.set(g(0) + T.x * over, g(1) + T.y * over, g(2) + T.z * over); const c = Math.cos(psi * D2R), s = Math.sin(psi * D2R); R.set(g(3) * c + g(6) * s, g(4) * c + g(7) * s, g(5) * c + g(8) * s);
   }
   // world position on the valve at height u, azimuth psi (deg), radius r (default: frame radius at u)
   vp(u, psi, r, out) {
     if (typeof r !== 'number') { out = r; r = this.rAt(u); }
-    const c = Math.cos(psi * D2R) * r, s = Math.sin(psi * D2R) * r;
-    const C = this._vC || (this._vC = new THREE.Vector3()), E1 = this._vE1 || (this._vE1 = new THREE.Vector3()), E2 = this._vE2 || (this._vE2 = new THREE.Vector3()), T = this._vT || (this._vT = new THREE.Vector3());
-    this.frameU(u, C, E1, E2, T);
-    out.copy(C).addScaledVector(E1, c).addScaledVector(E2, s);
-    if (this.tiltK) { const dz = this.tiltK * (c * this.wtE1 + s * this.wtE2) - this.tiltOff; out.addScaledVector(T, dz * this.tiltW); }
+    const C = this._vc || (this._vc = new THREE.Vector3()), R = this._vr || (this._vr = new THREE.Vector3()), T = this._vt || (this._vt = new THREE.Vector3()); this.axis(u, C, R, T, psi); out.copy(C).addScaledVector(R, r);
+    if (this.tiltK) { const c = Math.cos(psi * D2R) * r, s = Math.sin(psi * D2R) * r; out.addScaledVector(T, this.tiltK * (c * this.wtE1 + s * this.wtE2) - this.tiltOff); }
     return out;
   }
-  // Test helper: every vertex of the valve that is behind the capsule mouth (inside the capsule) vs the capsule's inner radius.
-  containment() {
-    const cl = this.cl, n = cl.n, P = cl.P, capEdge = this.capEdgeNow; const pts = [];
-    const q = new THREE.Quaternion(), mid = new THREE.Vector3(), sc = new THREE.Vector3(), m = new THREE.Matrix4(), e = new THREE.Vector3(), a = new THREE.Vector3();
-    for (let k = 0; k < this.struts.count; k++) { this.struts.getMatrixAt(k, m); m.decompose(mid, q, sc); e.set(0, sc.y / 2, 0).applyQuaternion(q); const th = Math.max(sc.x, sc.z) / 2; pts.push([mid.x + e.x, mid.y + e.y, mid.z + e.z, th, 'strut'], [mid.x - e.x, mid.y - e.y, mid.z - e.z, th, 'strut']); }
-    for (const [im, th] of [[this.feet, 0.3], [this.beads, 0.45], [this.eyelets, 0.3]]) for (let k = 0; k < im.count; k++) { im.getMatrixAt(k, m); m.decompose(mid, q, sc); pts.push([mid.x, mid.y, mid.z, th, 'detail']); }
-    for (const pm of this.posts) { const t = pm.userData.tube, R1 = t.radial + 1; for (let i = 0; i < t.rings * R1; i++) pts.push([t.pos[i * 3], t.pos[i * 3 + 1], t.pos[i * 3 + 2], 0, 'post']); }
-    for (const v of this.vision) for (let c = 0; c < 8; c++) { a.set(c & 1 ? 0.5 : -0.5, c & 2 ? 0.5 : -0.5, c & 4 ? 0.5 : -0.5).applyMatrix4(v.matrix); pts.push([a.x, a.y, a.z, 0, 'vision']); }
-    if (this.cuff.userData.show) { const pos = this.cuff.userData.pos; for (let i = 0; i < pos.length; i += 3) pts.push([pos[i], pos[i + 1], pos[i + 2], 0, 'cuff']); }
-    let minMargin = 1e9, cnt = 0, worst = null;
-    for (const [x, y, z, th, kind] of pts) {
-      let best = 1e9, bi = 0;
-      for (let i = 0; i < n - 1; i++) { const ax = P[i * 3], ay = P[i * 3 + 1], az = P[i * 3 + 2], bx = P[i * 3 + 3] - ax, by = P[i * 3 + 4] - ay, bz = P[i * 3 + 5] - az; const l2 = bx * bx + by * by + bz * bz || 1; let t = ((x - ax) * bx + (y - ay) * by + (z - az) * bz) / l2; t = t < 0 ? 0 : t > 1 ? 1 : t; const dx = ax + bx * t - x, dy = ay + by * t - y, dz = az + bz * t - z, dd = dx * dx + dy * dy + dz * dz; if (dd < best) { best = dd; bi = i + t; } }
-      const d = bi * CL.step; if (d < capEdge + 0.5) continue;
-      cnt++; const margin = this.capInnerR(d - capEdge) - (Math.sqrt(best) + th); if (margin < minMargin) { minMargin = margin; worst = { kind, d: +d.toFixed(1), dist: +Math.sqrt(best).toFixed(2), inner: +this.capInnerR(d - capEdge).toFixed(2) }; }
-    }
-    return { n: cnt, total: pts.length, minMargin, worst };
-  }
   setHighlight(id) { this.hl = id; }
+
   update(S, dt) {
-    this.t += dt;
-    const F = this.F, path = this.path, dv = S.dev;
-    const sTip = dv.sd ?? dv.s, fx = S.fx;
-    const f = dv.f;
-    this.rel = !!(dv.released && dv.valveS != null);
-    const rMm = PH.mmFromFraction(f);
-    this.buildAxial(rMm);
-    this.depthNow = dv.h || 0; this.inRootNow = S.phase >= 4 && Math.abs(S.sysZ()) < 60;
-    const uMouth = this.rel ? 99 : PH.expandedCoord(rMm); this.kz = this.zAt(G.freeLen) / G.freeLen;
-    const zTop = this.zAt(G.freeLen) + G.tabMm;
-    const capEdge = DEV.noseL + (f < 1 ? Math.min(this.zAt(Math.min(uMouth, 60)), zTop + 1.5) : (zTop + 1.5) * (1 - dv.macro));
-    const capEnd = capEdge + DEV.Lcap;
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-    const a = new THREE.Vector3(), b = new THREE.Vector3(), mid = new THREE.Vector3(), dir = new THREE.Vector3();
-    // ---------- smooth centreline (tip -> handle) ----------
-    const cl = this.cl; cl.update(sTip, dv.lat, fx, dt, capEnd);
-    this.tipPos = cl.at(0, this.tipPos || new THREE.Vector3());
-    const ks = (d) => cl.kinkScale(d, fx, sTip), sm = smooth;
-    const noseR = (d) => lerp(1.0, DEV.Rn - 0.15, Math.pow(sm(0, DEV.noseL, d), 0.7)) * (0.8 + 0.2 * Math.sqrt(sm(0, 1.4, d)));
-    const innerR = () => DEV.Rinner;
-    const capR = (d) => this.capOuterR(d - capEdge) * ks(d);
-    const shaftR = (d) => lerp(DEV.Rshaft + 0.5, DEV.Rshaft, sm(0, 3, d - capEnd)) * lerp(1, DEV.Rsheath / DEV.Rshaft, sm(8, 14, d - capEnd)) * ks(d);
-    const sheathR = (d) => DEV.Rsheath * ks(d);
-    this.tNose.fromCentreline(cl, 0, DEV.noseL, 1, (d) => noseR(d));
-    this.tNoseOut.fromCentreline(cl, 0, DEV.noseL, 1, (d) => noseR(d) + 0.1);
-    this.tInner.fromCentreline(cl, DEV.noseL, capEdge, 2, innerR);
-    this.tCap.fromCentreline(cl, capEdge, capEnd, 2, capR);
-    this.tShaft.fromCentreline(cl, capEnd, capEnd + 14, 2, shaftR);
-    this.tSheath.fromCentreline(cl, capEnd + 14, DEV.total, 2, sheathR);
-    const posAt = (d, out) => cl.at(d, out);
-    const place = (mesh, d0, d1, r) => { posAt(d0, a); posAt(d1, b); mid.copy(a).add(b).multiplyScalar(0.5); dir.copy(b).sub(a); const len = dir.length(); dir.normalize(); q.setFromUnitVectors(up, dir); sc.set(r, len, r); m4.compose(mid, q, sc); mesh.matrix.copy(m4); mesh.matrixAutoUpdate = false; mesh.matrixWorldNeedsUpdate = true; mesh.matrixWorld.copy(m4); };
-    place(this.tipHole, -0.12, 0.35, 0.84);
-    place(this.capMarker, capEdge + 0.1, capEdge + 1.6, DEV.Rn + 0.12);
-    place(this.innerMarker, DEV.noseL - 0.5, DEV.noseL + 1.7, 1.95);
-    // ---------- valve frame of reference ----------
-    const bl = smooth(0.3, 0.8, f); this.bl = bl; this.sTipNow = sTip;
-    let vo, axis;
-    if (this.rel) { vo = path.pos(dv.valveS, new THREE.Vector3()); axis = path.tan(dv.valveS, new THREE.Vector3()).negate(); }
-    else {
-      vo = cl.at(DEV.noseL, new THREE.Vector3()).addScaledVector(cl.offsetAt(DEV.noseL, new THREE.Vector3()), -bl);
-      const sO = sTip - DEV.noseL; axis = cl.tan(DEV.noseL, new THREE.Vector3()).multiplyScalar(1 - bl).addScaledVector(path.tan(sO, dir).negate(), bl).normalize();
-    }
-    const e1 = F.ex.clone().addScaledVector(axis, -F.ex.dot(axis)).normalize(); const e2 = new THREE.Vector3().crossVectors(axis, e1);
-    this.vo = vo; this.va = axis; this.ve1 = e1; this.ve2 = e2;
-    const tiltTot = dv.tilt * smooth(0.35, 0.8, f);
-    this.tiltW = 1; this.tiltK = tiltTot / Math.max(this.wtLen, 1); this.wtE1 = this.wt.dot(F.ex); this.wtE2 = this.wt.dot(F.ey);
-    this.tiltOff = this.tiltK * (this.pN.dot(F.ex) * this.wtE1 + this.pN.dot(F.ey) * this.wtE2);
-    const ld = this.rel ? 60 : uMouth; this.ld = ld; this.capEdgeNow = capEdge;
-    const roll = dv.roll + dv.drift;
-    const fC = this._fC || (this._fC = new THREE.Vector3()), fE1 = this._fE1 || (this._fE1 = new THREE.Vector3()), fE2 = this._fE2 || (this._fE2 = new THREE.Vector3()), fT = this._fT || (this._fT = new THREE.Vector3());
-    // ---------- struts ----------
-    { let k = 0; const P0 = this.sA || (this.sA = new THREE.Vector3()), P1 = this.sB || (this.sB = new THREE.Vector3());
-      const m5 = new THREE.Matrix4(), d5 = new THREE.Vector3(), mid5 = new THREE.Vector3(), rad = new THREE.Vector3(), tan = new THREE.Vector3(), bx = new THREE.Vector3(), by = new THREE.Vector3(), bz = new THREE.Vector3();
-      const strut = (A, B, uMid, psiMid) => { mid5.copy(A).add(B).multiplyScalar(0.5); d5.copy(B).sub(A); const len = d5.length() + 0.12; d5.normalize();
-        this.frameU(uMid, fC, fE1, fE2, fT); rad.copy(mid5).sub(fC); rad.addScaledVector(fT, -rad.dot(fT)); if (rad.lengthSq() < 1e-6) rad.copy(fE1); rad.normalize();
-        tan.crossVectors(d5, rad).normalize(); rad.crossVectors(tan, d5).normalize();
-        const wScale = lerp(0.75, 1, this.eAt(uMid)); // crimped struts pack edge to edge
-        bx.copy(tan).multiplyScalar(DEV.strutW * wScale); by.copy(d5).multiplyScalar(len); bz.copy(rad).multiplyScalar(DEV.strutT);
-        m5.makeBasis(bx, by, bz); m5.setPosition(mid5); this.struts.setMatrixAt(k++, m5); };
-      for (const E of this.edges) {
-        const A = this.nodes[E.a], B = this.nodes[E.b]; let dpsi = B.psi - A.psi; if (dpsi > 180) dpsi -= 360; if (dpsi < -180) dpsi += 360;
-        this.vp(A.u, roll + A.psi, P0);
-        for (let t = 1; t <= E.ns; t++) { const tt = t / E.ns, u = lerp(A.u, B.u, tt); let psi = A.psi + dpsi * tt;
-          if (E.bow) psi += E.bow * 3.2 * Math.sin(Math.PI * tt) * this.eAt(u) * (180 / (Math.PI * Math.max(this.rAt(u), 1))) ; // the crown struts bow sideways (in mm, converted to degrees at that radius)
-          this.vp(u, roll + psi, P1); strut(P0, P1, lerp(A.u, B.u, tt - 0.5 / E.ns), 0); P0.copy(P1); }
-      }
-      this.struts.count = k; this.struts.instanceMatrix.needsUpdate = true; this.struts.userData.show = true; this.strutCountNow = k;
-      // joints: a small sphere at every lattice node hides the segment seams and reads as the laser-cut node
-      const cv = this.sC || (this.sC = new THREE.Vector3()); let nj = 0;
-      for (const nd of this.nodes) { if (nd.u >= G.freeLen - 4 && nd.u < G.freeLen) continue; this.vp(nd.u, roll + nd.psi, cv); const rj = DEV.strutW * 0.62 * lerp(0.7, 1, this.eAt(nd.u)); m5.makeScale(rj, rj, rj); m5.setPosition(cv); this.joints.setMatrixAt(nj++, m5); }
-      this.joints.count = nj; this.joints.instanceMatrix.needsUpdate = true; this.joints.userData.show = true;
-      // inflow eyelets (9 suture eyelets at the rim)
-      let nf = 0; for (const i of this.r0) { const nd = this.nodes[i]; this.vp(nd.u + 0.15, roll + nd.psi, cv); const rf = 0.42 * lerp(0.6, 1, this.eAt(0)); m5.makeScale(rf, rf, rf); m5.setPosition(cv); this.feet.setMatrixAt(nf++, m5); }
-      this.feet.count = nf; this.feet.instanceMatrix.needsUpdate = true; this.feet.userData.show = true;
-      // CAF plates (slotted) on the commissure nodes, flat against the frame
-      let ne = 0, nsl = 0; const eT = new THREE.Vector3(), eR = new THREE.Vector3();
-      for (let k2 = 0; k2 < 3; k2++) { const nd = this.nodes[this.cafIdx[k2]]; const ue = nd.u; this.vp(ue, roll + nd.psi, cv); this.frameU(ue, fC, fE1, fE2, fT); eR.copy(cv).sub(fC); eR.addScaledVector(fT, -eR.dot(fT)).normalize(); eT.crossVectors(fT, eR).normalize();
-        const ee = lerp(0.55, 1, this.eAt(ue));
-        m5.makeBasis(eT.clone().multiplyScalar(1.5 * ee), fT.clone().multiplyScalar(3.4), eR.clone().multiplyScalar(0.5)); m5.setPosition(cv); this.eyelets.setMatrixAt(ne++, m5);
-        for (const dz of [-0.75, 0.75]) { const c2 = cv.clone().addScaledVector(fT, dz).addScaledVector(eR, 0.05); m5.makeBasis(eT.clone().multiplyScalar(0.9 * ee), fT.clone().multiplyScalar(0.8), eR.clone().multiplyScalar(0.62)); m5.setPosition(c2); this.eyeSlots.setMatrixAt(nsl++, m5); }
-      }
-      this.eyelets.count = ne; this.eyelets.instanceMatrix.needsUpdate = true; this.eyelets.userData.show = true; this.eyeSlots.count = nsl; this.eyeSlots.instanceMatrix.needsUpdate = true; this.eyeSlots.userData.show = true;
-      // retainer tabs: short neck + paddle on the three crown peaks
-      for (let p = 0; p < 3; p++) { const nd = this.nodes[this.tabIdx[p]]; const ee = this.eAt(G.freeLen - 1);
-        const rT = this.rAt(nd.u) - 0.3 * (1 - ee); this.vp(nd.u + 0.6, roll + nd.psi, rT, cv); this.vp(nd.u + G.tabMm - 0.5, roll + nd.psi, rT, mid); this.frameU(nd.u + 1, fC, fE1, fE2, fT);
-        dir.copy(mid).sub(cv); const L = dir.length() || 1; dir.normalize(); q.setFromUnitVectors(up, dir); m5.compose(cv.clone().lerp(mid, 0.5), q, sc.set(0.3, L, 0.3)); this.tabNecks.setMatrixAt(p, m5);
-        m5.makeScale(0.62 * lerp(0.6, 1, ee), 0.62, 0.5 * lerp(0.6, 1, ee)); m5.setPosition(mid); this.beads.setMatrixAt(p, m5); }
-      this.beads.count = 3; this.beads.instanceMatrix.needsUpdate = true; this.beads.userData.show = true; this.tabNecks.count = 3; this.tabNecks.instanceMatrix.needsUpdate = true; this.tabNecks.userData.show = true;
-    }
-    // CAF spine tubes along each commissure line (inflow rim -> CAF), used by tests for the commissure azimuth, drawn as the slightly heavier commissure strut
-    for (let k = 0; k < 3; k++) {
-      const psi = roll + DEV.commAz[k]; const pts = this.postPts[k];
-      for (let i = 0; i < pts.length; i++) this.vp(lerp(0, G.lowerExp, i / (pts.length - 1)), psi, this.rAt(lerp(0, G.lowerExp, i / (pts.length - 1))) + 0.02, pts[i]);
-      this.posts[k].userData.tube.fromPoints(pts.slice(6), () => DEV.strutT * 0.9);
-      // Vision marker: tantalum disc between the cuffs, 3 mm above the inflow edge, exactly under the commissure
-      const uM = DEV.markerU, rM = this.rAt(uM) + 0.22; this.vp(uM, psi, rM, mid); this.frameU(uM, fC, fE1, fE2, fT);
-      const radial = mid.clone().sub(fC); radial.addScaledVector(fT, -radial.dot(fT)).normalize();
-      const tang = new THREE.Vector3().crossVectors(fT, radial);
-      const es = lerp(0.45, 1, this.eAt(uM));
-      m4.makeBasis(tang.clone().multiplyScalar(1.05 * es), radial.clone().multiplyScalar(0.28), fT.clone().multiplyScalar(1.05)); m4.setPosition(mid);
-      this.vision[k].matrix.copy(m4); this.vision[k].matrixAutoUpdate = false; this.vision[k].matrixWorld.copy(m4);
-      const c2 = mid.clone().addScaledVector(radial, 0.16);
-      m4.makeBasis(tang.clone().multiplyScalar(1.5 * es), fT.clone().multiplyScalar(0.26), radial.clone().multiplyScalar(0.12)); m4.setPosition(c2); this.visionCross[k][0].matrix.copy(m4); this.visionCross[k][0].matrixAutoUpdate = false; this.visionCross[k][0].matrixWorld.copy(m4);
-      m4.makeBasis(tang.clone().multiplyScalar(0.26 * es), fT.clone().multiplyScalar(1.5), radial.clone().multiplyScalar(0.12)); m4.setPosition(c2); this.visionCross[k][1].matrix.copy(m4); this.visionCross[k][1].matrixAutoUpdate = false; this.visionCross[k][1].matrixWorld.copy(m4);
-    }
-    // crimped valve body (fluoro only): the part of the valve that has not left the capsule yet
-    this.crimpBody.fromCentreline(cl, Math.max(capEdge, DEV.noseL), DEV.noseL + zTop, 2, () => DEV.rCrimp);
-    // ---------- NaviSeal cuffs ----------
-    const beat = this.heartPhase(S);
-    const sealFill = dv.sealed ? 0.55 + 0.45 * beat.diastole : 0;
-    { const m = this.cuff, pos = m.userData.pos, nu = m.userData.nu, nv = m.userData.nv; let k = 0; const v = new THREE.Vector3(); const stepA = 360 / DEV.cells;
-      for (let i = 0; i <= nu; i++) { const psiL = i * 360 / nu; const ph = ((psiL % stepA) / stepA); const tri = 1 - Math.abs(ph - 0.5) * 2;   // 1 at the row-1 nodes (psi = 20 + 40 i), 0 at the inflow apices
-        const uTop = lerp(PUB.cuffHeightMm - 1.4, PUB.cuffHeightMm, tri * tri * (3 - 2 * tri));
-        for (let j = 0; j <= nv; j++) { const t = j / nv, u = 0.25 + (uTop - 0.25) * t; const e = this.eAt(u);
-          const rr = this.rAt(u) + (0.32 + 0.9 * sealFill * Math.sin(Math.PI * t) + 0.25 * Math.sin(Math.PI * t) * (1 - 0.6 * tri)) * e + 0.05;
-          this.vp(u, roll + psiL, rr, v); pos[k++] = v.x; pos[k++] = v.y; pos[k++] = v.z; } }
-      m.geometry.attributes.position.needsUpdate = true; m.geometry.computeVertexNormals(); m.userData.show = ld > 1.5; }
-    { const m = this.cuffIn, pos = m.userData.pos, nu = m.userData.nu, nv = m.userData.nv; let k = 0; const v = new THREE.Vector3();
-      for (let i = 0; i <= nu; i++) { const psiL = i * 360 / nu;
-        for (let j = 0; j <= nv; j++) { const t = j / nv, u = 0.3 + (PUB.halfCellHeightMm * 2 - 0.3) * t; const e = this.eAt(u); const rr = this.rAt(u) - 0.3 * e - 0.02; this.vp(u, roll + psiL, rr, v); pos[k++] = v.x; pos[k++] = v.y; pos[k++] = v.z; } }
-      m.geometry.attributes.position.needsUpdate = true; m.geometry.computeVertexNormals(); m.userData.show = ld > 1.5; }
-    // ---------- leaflets ----------
-    { const openBase = dv.leafOpen; const open = dv.released ? openBase * beat.systole : openBase; const v = new THREE.Vector3();
-      for (let l = 0; l < 3; l++) { const m = this.leaf[l], pos = m.userData.pos, nu = m.userData.nu, nv = m.userData.nv; let k = 0; const psi0 = DEV.commAz[l];
-        for (let i = 0; i <= nu; i++) { const a2 = -1 + 2 * i / nu; const psi = psi0 + 60 + 60 * a2 * 0.985;
-          const uA = 5.5 + (G.lowerExp - 5.5) * Math.pow(Math.abs(a2), 1.6);             // scalloped attachment: nadir 5.5 mm, up to the CAF at 24 mm
-          const uF = lerp(17.5 + 1.5 * open, G.lowerExp, a2 * a2);                           // free edge: coaptation ~17.5 mm, commissure tips at 24
-          for (let j = 0; j <= nv; j++) { const t = j / nv; const u = lerp(uA, uF, t); const e = this.eAt(u);
-            const rW = this.rAt(u) - 0.45 * e; const close = 1 - open;
-            const rEdge = rW * (lerp(0.04, 1, Math.pow(Math.abs(a2), 1.15)) * close + 0.93 * open);
-            let rr = lerp(rW, rEdge, t) - rW * 0.12 * Math.sin(Math.PI * t) * (1 - a2 * a2) * close;   // slight belly toward the axis when closed
-            rr = Math.max(rr, 0.15) * lerp(0.35, 1, e);
-            this.vp(u, roll + psi, rr, v); pos[k++] = v.x; pos[k++] = v.y; pos[k++] = v.z; } }
-        m.geometry.attributes.position.needsUpdate = true; m.geometry.computeVertexNormals(); m.userData.show = ld > 7; } }
+    this.t += dt; const F = this.F, path = this.path, dv = S.dev, sTip = dv.sd ?? dv.s, fx = S.fx, f = dv.f;
+    this.rel = !!(dv.released && dv.valveS != null); const rMm = PH.mmFromFraction(f); this.buildAxial(rMm);
+    this.depthNow = dv.h || 0; this.inRootNow = S.phase >= 4 && (this.rel || Math.abs(S.sysZ()) < 60);   // a released valve stays held by the root
+    const uMouth = this.rel ? 99 : PH.expandedCoord(rMm), zTop = this.zAt(G.freeLen) + G.tabMm, gap = f <= 0.02 ? (dv.gap || 0) : 0;
+    const capEdge = DEV.noseL + gap + (f < 1 ? Math.min(this.zAt(Math.min(uMouth, 60)), zTop + 1.5) : (zTop + 1.5) * (1 - dv.macro)), capEnd = capEdge + DEV.Lcap; this.capEdgeNow = capEdge;
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), a = new THREE.Vector3(), b = new THREE.Vector3(), mid = new THREE.Vector3(), dir = new THREE.Vector3();
+    // ---------- delivery system along its smooth centreline (tip -> handle) ----------
+    const cl = this.cl; cl.update(sTip, dv.lat, fx, dt, capEnd); this.tipPos = cl.at(0, this.tipPos || new THREE.Vector3());
+    const ks = (d) => cl.kinkScale(d, fx, sTip), N = DEV.noseL;
+    const noseR = (d) => { const body = lerp(0.95, 2.5, Math.pow(smooth(0, 1, d / 15.5), 0.85)), sh = lerp(body, DEV.Rn - 0.12, smooth(15, 17.2, d)); return sh * (0.72 + 0.28 * Math.sqrt(smooth(0, 1.5, d))) * (1 - 0.32 * smooth(N - 0.9, N, d) * (capEdge > N + 0.05 ? 1 : 0)); };
+    this.tNose.fromCentreline(cl, 0, N, 0.5, noseR); this.tNoseRim.fromCentreline(cl, 0, N, 0.5, (d) => noseR(d) + 0.09);
+    this.tInner.fromCentreline(cl, N, Math.max(N + 0.1, capEdge + 6), 1.5, () => DEV.Rinner);
+    { const zr = N + (f < 1 || dv.macro < 1 ? this.zAt(G.freeLen) : 0) + 0.2, r1 = zr + 7.5, vis = zr < CL.total - 20 && (f < 1 || dv.macro < 0.9); this.tRetCone.fromCentreline(cl, zr - 6.5, vis ? zr - 0.4 : zr - 6.5, 1, (d) => lerp(DEV.Rinner + 0.05, 2.0, smooth(zr - 6.5, zr - 1, d))); this.tRet.fromCentreline(cl, zr - 0.4, vis ? r1 : zr - 0.4, 1, (d) => (d < zr + 2.4 && d > zr + 0.2 ? 1.75 : 2.2)); }
+    this.tCap.fromCentreline(cl, capEdge, capEnd, 1.6, (d) => this.capOuterR(d - capEdge) * ks(d));
+    this.tShaft.fromCentreline(cl, capEnd, capEnd + 14, 1.5, (d) => lerp(DEV.Rshaft + 0.5, DEV.Rshaft, smooth(0, 3, d - capEnd)) * lerp(1, DEV.Rsheath / DEV.Rshaft, smooth(8, 14, d - capEnd)) * ks(d));
+    this.tSheath.fromCentreline(cl, capEnd + 14, DEV.total, 2, (d) => DEV.Rsheath * ks(d));
+    const place = (mesh, d0, d1, r) => { cl.at(d0, a); cl.at(d1, b); mid.copy(a).add(b).multiplyScalar(0.5); dir.copy(b).sub(a); const len = dir.length(); q.setFromUnitVectors(up, dir.normalize()); m4.compose(mid, q, sc.set(r, len, r)); this.setM(mesh, m4); };
+    place(this.tipHole, -0.1, 0.3, 0.62); place(this.capMarker, capEdge + 0.15, capEdge + 1.55, DEV.Rn + 0.1); place(this.innerMarker, N + 0.1, N + 1.5, DEV.Rinner + 0.28);
+    // ---------- where the valve sits ----------
+    this.bl = smooth(0.3, 0.8, f); this.sTipNow = sTip; const roll = dv.roll + dv.drift; this.rollNow = roll;
+    if (this.rel) { const lift = S.rootDelta || 0; this.vo = path.pos(dv.valveS, new THREE.Vector3()).addScaledVector(F.n, lift); this.va = path.tan(dv.valveS, new THREE.Vector3()).negate(); this.ve1 = path.e1(dv.valveS, new THREE.Vector3()); this.ve1.addScaledVector(this.va, -this.ve1.dot(this.va)).normalize(); this.ve2 = new THREE.Vector3().crossVectors(this.va, this.ve1); }
+    const tilt = dv.tilt * smooth(0.35, 0.8, f); this.tiltK = tilt / Math.max(this.wtLen, 1); this.wtE1 = this.wt.dot(F.ex); this.wtE2 = this.wt.dot(F.ey); this.tiltOff = this.tiltK * (this.pN.dot(F.ex) * this.wtE1 + this.pN.dot(F.ey) * this.wtE2);
+    this.buildFrames(); const vo = this.vo2 || (this.vo2 = new THREE.Vector3()); vo.set(this.fTab[0], this.fTab[1], this.fTab[2]); if (!this.rel) this.vo = vo;
+    const beat = this.heartPhase(S), key = [rMm.toFixed(3), sTip.toFixed(2), roll.toFixed(2), dv.h?.toFixed(2), tilt.toFixed(2), this.rel, dv.lat.toFixed(2), this.inRootNow, fx ? fx.t.toFixed(2) : 0].join();
+    const moved = key !== this.latKey || (this.rel && Math.abs((S.rootDelta || 0) - this.heave) > 0.01); this.latKey = key; this.heave = S.rootDelta || 0; const shown = uMouth;
+    if (moved) { this.updateLattice(roll); this.updateDetails(roll); this.crimpBody.fromCentreline(cl, Math.max(capEdge, N), f < 1 ? N + zTop : Math.max(capEdge, N), 2, () => DEV.rCrimp); }
+    if (moved || dv.released) this.updateFabric(dv, roll, beat, shown);
     this.updateWire(S);
-    // part highlight pulse
-    const pulse = 0.5 + 0.5 * Math.sin(this.t * 6);
-    for (const id in this.parts) for (const o of this.parts[id]) { const m = o.userData.matAnat; if (m && m.emissive) { const base = o.userData.baseEm || (o.userData.baseEm = m.emissive.clone()); if (this.hl === id) m.emissive.setRGB(0.5 + 0.4 * pulse, 0.5 + 0.4 * pulse, 0.1); else m.emissive.copy(base); } }
+    if (this.hl || this._hlWas) { const pulse = 0.5 + 0.5 * Math.sin(this.t * 6), done = new Set(); for (const id in this.parts) for (const o of this.parts[id]) { const m = o.userData.matAnat; if (!m || !m.emissive || (done.has(m) && this.hl !== id)) continue; done.add(m); const base = m.userData.em || (m.userData.em = m.emissive.clone()); if (this.hl === id) m.emissive.setRGB(0.42 + 0.3 * pulse, 0.36 + 0.26 * pulse, 0.05); else m.emissive.copy(base); } this._hlWas = this.hl; }
   }
-  // cardiac cycle for the leaflets and the active cuff: pacing rate from the sim, otherwise ~72 bpm
-  heartPhase(S) {
-    const bpm = S.pacing === 'fast' ? 180 : S.pacing === '120' ? 120 : 72;
-    this.beatT = (this.beatT || 0) + (this._lastT != null ? this.t - this._lastT : 0) * bpm / 60; this._lastT = this.t;
-    const ph = this.beatT % 1; const systole = smooth(0.02, 0.14, ph) * (1 - smooth(0.3, 0.42, ph));
-    return { ph, systole, diastole: 1 - systole };
-  }
-  // WIRE AS RAIL (unchanged): the guidewire runs through the lumen and out of the nosecone, then along the anatomical path to its pigtail tip.
-  updateWire(S) {
-    const w = S.wire, dv = S.dev, cl = this.cl, path = this.path;
-    const sTip = this.sTipNow ?? (dv.sd ?? dv.s);
-    const P = cl.P; const key = [Math.round(sTip * 20), Math.round(w.s * 4), S.wireVer, w.removed ? 1 : 0, Math.round((P[300] + 3 * P[301] + 7 * P[302] + P[900] + 3 * P[901] + 7 * P[902]) * 200), S.fx ? S.fx.type + Math.round(S.fx.t * 20) : ''].join(',');
-    if (key === this.wireKey) return; this.wireKey = key;
-    if (w.removed) { this.wirePts = []; this.wireTube.fromPoints([], () => 0.45); return; }
-    const pts = []; const v = (x, y, z) => new THREE.Vector3(x, y, z);
-    const dTip = Math.max(0, sTip - w.s);
-    const nIdx = cl.n - 1;
-    const tEnd = cl.tan(CL.total, new THREE.Vector3()), pEnd = cl.at(CL.total, new THREE.Vector3());
-    for (let k = 10; k >= 1; k--) pts.push(pEnd.clone().addScaledVector(tEnd, k * 12));
-    const iStart = Math.min(nIdx, Math.ceil(dTip / CL.step));
-    for (let i = nIdx; i >= iStart; i--) pts.push(v(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]));
-    this.wireTipIdx = pts.length - 1;
-    if (dTip <= 0) {
-      const ctrl = [cl.at(0, new THREE.Vector3())]; const sEnd = Math.min(w.s, path.length + 120);
-      for (let s = sTip + 6; s < sEnd - 3; s += 6) ctrl.push(path.pos(s, new THREE.Vector3()));
-      const T = path.pos(sEnd, new THREE.Vector3()); ctrl.push(T.clone());
-      const t = path.tan(Math.min(sEnd, path.length - 1), new THREE.Vector3()), u = this.F.ex.clone();
-      u.addScaledVector(t, -u.dot(t)).normalize();
-      const Rc = 8; const C = T.clone().addScaledVector(u, Rc);
-      for (let th = 10; th <= 430; th += 10) { const a = th * D2R; ctrl.push(C.clone().addScaledVector(u, -Math.cos(a) * Rc).addScaledVector(t, Math.sin(a) * Rc + th * 0.012)); }
-      if (ctrl.length >= 2) {
-        const curve = new THREE.CatmullRomCurve3(ctrl, false, 'centripetal'); curve.arcLengthDivisions = ctrl.length * 6;
-        const len = curve.getLength(); const n = Math.max(4, Math.ceil(len / 1.5));
-        const fw = curve.getSpacedPoints(n); for (let i = 1; i < fw.length; i++) pts.push(fw[i]);
+  setM(mesh, m) { mesh.matrix.copy(m); mesh.matrixAutoUpdate = false; mesh.matrixWorld.copy(m); mesh.matrixWorldNeedsUpdate = false; }
+
+  // swept struts: one rounded-rectangle ribbon per strut, no visible joints
+  updateLattice(roll) {
+    const pos = this.sPos, nor = this.sNor, C = this._a, R = this._b, T = this._c, P0 = new THREE.Vector3(), P1 = new THREE.Vector3(), P2 = new THREE.Vector3(), tan = new THREE.Vector3(), rad = new THREE.Vector3(), side = new THREE.Vector3(); const cen = this._cen || (this._cen = Array.from({ length: 12 }, () => new THREE.Vector3())), hwA = this._hw || (this._hw = new Float32Array(12)), psA = this._ps || (this._ps = new Float32Array(12));
+    for (const e of this.edges) {
+      for (let i = 0; i <= e.ns; i++) { const t = i / e.ns, u = lerp(e.u0, e.u1, t), o = this.eAt(u), r = this.rAt(u), hw = DEV.strutW / 2 * lerp(0.78, 1, o); hwA[i] = hw * e.w; const psi = roll + this.strutPsi(e, t, r, hw); psA[i] = psi; this.vp(u, psi, r, cen[i]); }
+      for (let i = 0; i <= e.ns; i++) {
+        P0.copy(cen[Math.max(0, i - 1)]); P1.copy(cen[i]); P2.copy(cen[Math.min(e.ns, i + 1)]); tan.copy(P2).sub(P0).normalize(); const u = lerp(e.u0, e.u1, i / e.ns); this.axis(u, C, R, T, psA[i]); rad.copy(R).addScaledVector(tan, -R.dot(tan)).normalize(); side.crossVectors(tan, rad);
+        const w = hwA[i], h = DEV.strutT / 2; let k = (e.r0 + i) * NPROF * 3; for (let j = 0; j < NPROF; j++, k += 3) { const [x, y, nx, ny] = PROF[j]; pos[k] = P1.x + side.x * x * w + rad.x * y * h; pos[k + 1] = P1.y + side.y * x * w + rad.y * y * h; pos[k + 2] = P1.z + side.z * x * w + rad.z * y * h; nor[k] = side.x * nx + rad.x * ny; nor[k + 1] = side.y * nx + rad.y * ny; nor[k + 2] = side.z * nx + rad.z * ny; }
       }
     }
-    this.wirePts = pts; this.wireTube.fromPoints(pts, () => 0.45);
+    const g = this.struts.geometry; g.attributes.position.needsUpdate = true; g.attributes.normal.needsUpdate = true;
   }
+  // commissure plates, retainer tabs, inflow feet, Vision markers, stitches
+  updateDetails(roll) {
+    const m = new THREE.Matrix4(), C = new THREE.Vector3(), R = new THREE.Vector3(), T = new THREE.Vector3(), S = new THREE.Vector3(), p = new THREE.Vector3(), q = new THREE.Vector3(), basis = (X, Y, Z, at) => { m.makeBasis(X, Y, Z); m.setPosition(at); return m; }, v = (a, k) => a.clone().multiplyScalar(k);
+    const at = (u, psi) => { this.axis(u, C, R, T, psi); S.crossVectors(T, R).normalize(); };
+    for (let k = 0; k < 3; k++) {
+      const psi = roll + DEV.commAz[k], uc = (G.rows[3][0] + G.rows[3][1]) / 2, e = this.eAt(uc); this.vp(uc, psi, p); at(uc, psi); this.cafs.setMatrixAt(k, basis(v(S, lerp(0.62, 1, e)), v(T, (G.rows[3][1] - G.rows[3][0] + 0.5) / 4.1), v(R, 1), p));
+      const et = this.eAt(47.5), rT = this.rAt(48), flat = lerp(0.62, 1, et); this.vp(48.1, psi, rT, p); this.vp(48 + G.tabMm - 1.0, psi, rT + 0.1 * et, q); at(48, psi); S.crossVectors(T, R).normalize(); this.tabNeck.setMatrixAt(k, basis(v(S, 0.3), q.clone().sub(p).addScaledVector(T, 0.3), v(R, 0.2), p.clone().lerp(q, 0.5)));
+      this.tabDisc.setMatrixAt(k, basis(v(S, 1.02 * flat), v(R, 0.4), v(T, 1.02), q));
+      const um = DEV.markerU, em = this.eAt(um), rm = this.rAt(um) + 0.3 * em, rd = DEV.markerD / 2; this.vp(um, psi, rm, p); at(um, psi); this.setM(this.vision[k], basis(v(S, rd * lerp(0.7, 1, em)), v(R, 0.22), v(T, -rd), p)); p.addScaledVector(R, 0.13);
+      this.setM(this.visionCross[k][0], basis(v(S, rd * 1.7 * lerp(0.7, 1, em)), v(T, 0.2), v(R, 0.05), p)); this.setM(this.visionCross[k][1], basis(v(S, 0.2), v(T, rd * 1.7), v(R, 0.05), p));
+    }
+    let n = 0; for (let i = 0; i < DEV.cells; i++) for (const d of [-1, 1]) { const psi = roll + this.rowPsi[0] + i * 40, r = this.rAt(0), e = this.eAt(0); this.vp(-0.28, psi + d * 0.36 * lerp(0.6, 1, e) / (r * D2R), r, p); at(0, psi); this.eyelets.setMatrixAt(n++, basis(v(S, 0.34 * lerp(0.6, 1, e)), v(T, 0.42), v(R, 0.26), p)); }
+    n = 0; for (const [e, t] of this.stitchAt) { const u = lerp(e.u0, e.u1, t), o = this.eAt(u), r = this.rAt(u), hw = DEV.strutW / 2, psi = roll + this.strutPsi(e, t, r, hw); this.vp(u, psi, r, p); this.vp(lerp(e.u0, e.u1, t + 0.04), roll + this.strutPsi(e, t + 0.04, r, hw), q); q.sub(p).normalize(); at(u, psi); const X = S.crossVectors(q, R).normalize(); this.stitches.setMatrixAt(n++, basis(v(q, 0.3 * o + 1e-4), v(X, 0.36 * o + 1e-4), v(R, 0.52 * o + 1e-4), p)); }
+    for (const o of [this.cafs, this.tabDisc, this.tabNeck, this.eyelets, this.stitches]) o.instanceMatrix.needsUpdate = true;
+  }
+  innerTop(psi) { const x = ((psi % 40) + 40) % 40, near = ((psi % 120) + 120) % 120, comm = near < 20 || near > 100; // upper edge of the inner cuff: follows the stitched struts, a triangle up to every commissure
+    const t = Math.abs(x - 20) / 20, k = 0.5 * (1 - Math.cos(Math.PI * t)); return comm ? lerp(G.rows[2][1], G.rows[3][0], k) : lerp(G.rows[2][0], G.rows[1][1], k); }
+  updateFabric(dv, roll, beat, shown) {
+    const v = new THREE.Vector3(), fill = dv.sealed ? 0.6 + 0.4 * beat.diastole : 0.5, free = !this.inRootNow;
+    const finish = (m, wrap) => { const g = m.geometry; g.attributes.position.needsUpdate = true; g.computeVertexNormals(); if (wrap) { const n = g.attributes.normal, nv = m.userData.nv, last = m.userData.nu * (nv + 1); for (let j = 0; j <= nv; j++) { const x = n.getX(j) + n.getX(last + j), y = n.getY(j) + n.getY(last + j), z = n.getZ(j) + n.getZ(last + j), l = Math.hypot(x, y, z) || 1; n.setXYZ(j, x / l, y / l, z / l); n.setXYZ(last + j, x / l, y / l, z / l); } } };
+    { const m = this.cuff, { pos, nu, nv } = m.userData; let k = 0; m.userData.show = shown > 1.2; // outer cuff: sewn at the inflow edge and at the first node row, open pockets in between
+      if (m.userData.show) { for (let i = 0; i <= nu; i++) { const psi = i * 360 / nu, x = ((psi % 40) + 40) % 40, tri = Math.abs(x - 20) / 20, node = tri * tri * (3 - 2 * tri), top = lerp(8.5, PUB.cuffHeightMm - 0.1, node);
+        for (let j = 0; j <= nv; j++) { const t = j / nv, u = 0.15 + (top - 0.15) * t, e = this.eAt(u); let bag = (2.1 * Math.pow(Math.sin(Math.PI * Math.min(1, t * 0.86 + 0.02)), 0.8) + (1 - node) * 1.1 * smooth(0.55, 1, t)) * fill * 1.6 * lerp(0.86, 1, 1 - node); let r = this.rAt(u) + 0.28 + bag * e; if (!free) r = Math.min(r, this.wallAt(u) + 0.02); this.vp(u, roll + psi, Math.max(r, this.rAt(u) + 0.12), v); pos[k++] = v.x; pos[k++] = v.y; pos[k++] = v.z; } } finish(m, true); } }
+    { const m = this.cuffIn, { pos, nu, nv } = m.userData; let k = 0; m.userData.show = shown > 1.2; if (m.userData.show) { for (let i = 0; i <= nu; i++) { const psi = i * 360 / nu, top = this.innerTop(psi); for (let j = 0; j <= nv; j++) { const u = 0.1 + (top - 0.1) * j / nv, e = this.eAt(u); this.vp(u, roll + psi, this.rAt(u) - 0.2 * e, v); pos[k++] = v.x; pos[k++] = v.y; pos[k++] = v.z; } } finish(m, true); } }
+    // leaflets: sewn to the inner cuff, closed they meet along three lines, open they lie back near the frame
+    const open = dv.released ? dv.leafOpen * beat.systole : (dv.leafOpen || 0), A = new THREE.Vector3(), E = new THREE.Vector3(), B = new THREE.Vector3(), O = new THREE.Vector3(), Cx = new THREE.Vector3(), Rx = new THREE.Vector3(), Tx = new THREE.Vector3();
+    for (let l = 0; l < 3; l++) { const m = this.leaf[l], { pos, nu, nv } = m.userData; let k = 0; m.userData.show = shown > 9; if (!m.userData.show) continue; const base = DEV.commAz[l] + 60;
+      for (let i = 0; i <= nu; i++) { const a = -1 + 2 * i / nu, aa = Math.abs(a), psi = base + 59.2 * a, uA = lerp(7.4, G.rows[3][0] + 0.6, Math.pow(aa, 2.1)), eA = this.eAt(uA), rA = this.rAt(uA) - 0.42 * eA; this.vp(uA, roll + psi, rA, A);
+        const uFc = lerp(17.6, G.rows[3][0] + 1.6, Math.pow(aa, 1.7)), uFo = lerp(20.5, G.rows[3][0] + 1.6, aa * aa), eF = this.eAt(uFc), rW = this.rAt(uFc) - 0.45 * eF, close = aa < 1e-6 ? base : base + 59.7 * Math.sign(a); this.vp(uFc, roll + close, Math.max(0.02, rW * aa), E);   // closed: the free edge runs along the two lines where it meets its neighbours this.vp(uFo, roll + psi, rW * (0.9 + 0.1 * aa * aa), O); E.lerp(O, open);
+        const uB = lerp(uA + 0.6, uFc, 0.12), rB = lerp(rA * 0.62, rA * 0.97, open); this.vp(lerp(uB, uA + 5, open), roll + lerp(lerp(psi, close, 0.35), psi, open), Math.max(0.3, lerp(rB, rA, aa * aa)), B);
+        const crimp = lerp(0.4, 1, this.eAt(20)); for (let j = 0; j <= nv; j++) { const t = j / nv, w0 = (1 - t) * (1 - t), w1 = 2 * t * (1 - t), w2 = t * t; v.set(A.x * w0 + B.x * w1 + E.x * w2, A.y * w0 + B.y * w1 + E.y * w2, A.z * w0 + B.z * w1 + E.z * w2); if (crimp < 0.999) { this.axis(lerp(uA, uFc, t), Cx, Rx, Tx, 0); const ax = v.clone().sub(Cx), h = ax.dot(Tx); ax.addScaledVector(Tx, -h); const lim = Math.max(0.3, this.rAt(lerp(uA, uFc, t)) - 0.2), L = ax.length(); if (L > lim) v.copy(Cx).addScaledVector(Tx, h).addScaledVector(ax, lim / L); } pos[k++] = v.x; pos[k++] = v.y; pos[k++] = v.z; } }
+      finish(m, false); }
+  }
+  // cardiac cycle: pacing rate from the sim, otherwise 72 a minute
+  heartPhase(S) {
+    const bpm = S.pacing === 'fast' ? 180 : S.pacing === '120' ? 120 : 72; this.beatT = (this.beatT || 0) + (this._lastT != null ? this.t - this._lastT : 0) * bpm / 60; this._lastT = this.t;
+    const ph = this.beatT % 1, systole = smooth(0.02, 0.14, ph) * (1 - smooth(0.3, 0.42, ph)); return { ph, systole, diastole: 1 - systole };
+  }
+  // The guidewire runs through the lumen and out of the nosecone, then along the ventricle to its curled tip.
+  updateWire(S) {
+    const w = S.wire, dv = S.dev, cl = this.cl, path = this.path, sTip = this.sTipNow ?? (dv.sd ?? dv.s), P = cl.P, key = [Math.round(sTip * 20), Math.round(w.s * 4), S.wireVer, w.removed ? 1 : 0, Math.round((P[300] + 3 * P[301] + 7 * P[302] + P[900] + 3 * P[901] + 7 * P[902]) * 200), S.fx ? S.fx.type + Math.round(S.fx.t * 20) : ''].join(',');
+    if (key === this.wireKey) return; this.wireKey = key; if (w.removed) { this.wirePts = []; this.wireTube.fromPoints([], () => 0.45); return; }
+    const pts = [], dTip = Math.max(0, sTip - w.s), nIdx = cl.n - 1, tEnd = cl.tan(CL.total, new THREE.Vector3()), pEnd = cl.at(CL.total, new THREE.Vector3());
+    for (let k = 10; k >= 1; k--) pts.push(pEnd.clone().addScaledVector(tEnd, k * 12));
+    const iStart = Math.min(nIdx, Math.ceil(dTip / CL.step)); for (let i = nIdx; i >= iStart; i--) pts.push(new THREE.Vector3(P[i * 3], P[i * 3 + 1], P[i * 3 + 2])); this.wireTipIdx = pts.length - 1;
+    if (dTip <= 0) {
+      const ctrl = [cl.at(0, new THREE.Vector3())], sEnd = Math.min(w.s, path.length - 16); for (let s = sTip + 6; s < sEnd - 3; s += 6) ctrl.push(path.pos(s, new THREE.Vector3()));
+      const T = path.pos(sEnd, new THREE.Vector3()); if (sEnd > sTip + 1) ctrl.push(T.clone()); const t = path.tan(Math.min(sEnd, path.length - 1), new THREE.Vector3()), u = path.e1(sEnd, new THREE.Vector3()).addScaledVector(path.e2(sEnd, new THREE.Vector3()), 0.4); u.addScaledVector(t, -u.dot(t)).normalize();
+      const Rc = 6.6, Cc = T.clone().addScaledVector(u, Rc); for (let th = 10; th <= 430; th += 10) { const a = th * D2R, k = 1 - 0.18 * th / 430; ctrl.push(Cc.clone().addScaledVector(u, -Math.cos(a) * Rc * k).addScaledVector(t, Math.sin(a) * Rc * k)); }
+      const curve = new THREE.CatmullRomCurve3(ctrl, false, 'centripetal'); curve.arcLengthDivisions = ctrl.length * 6; const fw = curve.getSpacedPoints(Math.max(4, Math.ceil(curve.getLength() / 1.2))); for (let i = 1; i < fw.length; i++) pts.push(fw[i]);
+    }
+    this.wirePts = pts; this.wireTube.fromPoints(pts, () => 0.445);
+  }
+  // Test helper: smallest gap between the crimped part of the frame and the bore of the capsule (mm)
+  capsuleMargin() { let m = 1e9; const C = new THREE.Vector3(), a = new THREE.Vector3(); for (let u = 0; u <= 48; u += 0.5) { const d = DEV.noseL + this.zAt(u); if (d < this.capEdgeNow + 0.6) continue; this.cl.at(d, C); this.vp(u, 33, a); m = Math.min(m, this.capInnerR(d - this.capEdgeNow) - C.distanceTo(a) - DEV.strutT / 2); } return m; }
 }

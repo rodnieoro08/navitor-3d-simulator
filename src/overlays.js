@@ -1,14 +1,9 @@
-// Overlay switches (what is drawn on top of the images). Purely visual: they never touch the simulation, scoring or gating.
-export const OV_KEY = 'navitor-sim-overlays-v1';
+// What is drawn on top of the images. Display only: never read by the simulation or the scoring.
+export const OV_KEY = 'navitor-sim-overlays-v2';
 export const OVERLAYS = [
-  { key: 'parts', label: 'Device part labels', desc: '3D legend of the FlexNav parts and the part-info box' },
-  { key: 'labels', label: 'Anatomy labels', desc: 'LCA, RCA, NCC, pigtail, nosecone, wire... on fluoro and anatomy images' },
-  { key: 'measures', label: 'Measurements and readouts', desc: 'marker vs annulus, depth, root motion, centre, post offset' },
-  { key: 'guides', label: 'Target guides', desc: 'annulus ring and cusp dots, flex target, pressure and wire target bands' },
-  { key: 'inset', label: 'Plan view inset', desc: 'small marker-pattern / plan view of the valve' },
-  { key: 'parallax', label: 'Parallax meter', desc: 'parallax error, ring-open % and view check' },
-  { key: 'angles', label: 'C-arm angle readout', desc: 'LAO / CRA and image orientation' },
-  { key: 'handle', label: 'Handle status text', desc: 'wheel speed, deployed %, recapture feel' },
+  { key: 'labels', label: 'Labels', desc: 'Names of the anatomy and the device parts' },
+  { key: 'guides', label: 'Guide lines', desc: 'Annulus ring, cusp points and the 3 mm target line' },
+  { key: 'measures', label: 'Depth on the image', desc: 'Calipers that show how deep the valve sits' },
 ];
 export const defaultOverlays = () => Object.fromEntries(OVERLAYS.map(o => [o.key, true]));
 export function loadOverlays() {

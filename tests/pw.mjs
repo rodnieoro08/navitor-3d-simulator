@@ -1,10 +1,4 @@
-import { chromium } from 'playwright-core';
-export async function launch(w = 1280, h = 800, mobile = false) {
-  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
-  const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: mobile ? 2 : 1, hasTouch: mobile, isMobile: mobile });
-  const page = await ctx.newPage();
-  const logs = []; page.setDefaultTimeout(120000); page.setDefaultNavigationTimeout(120000);
-  page.on('pageerror', e => logs.push('STACK '+e.stack)); page.on('console', m => { if (['error', 'warning'].includes(m.type())) logs.push(m.type() + ': ' + m.text()); });
-  page.on('pageerror', e => logs.push('pageerror: ' + e.message));
-  return { browser, page, logs };
-}
+// Finds a Chrome / Chromium for the interface tests: CHROME_PATH, or the usual places on a Mac or on Linux.
+import fs from 'fs'; import { chromium } from 'playwright-core';
+const places = [process.env.CHROME_PATH, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium', '/usr/bin/google-chrome', '/usr/bin/chromium', '/opt/google/chrome/chrome'].filter(Boolean);
+export async function open() { const path = places.find(p => fs.existsSync(p)); if (!path) throw new Error('No Chrome found. Set CHROME_PATH.'); return chromium.launch({ executablePath: path, args: process.platform === 'linux' ? ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] : [] }); }

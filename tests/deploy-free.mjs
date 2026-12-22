@@ -8,12 +8,12 @@ let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else fail++; conso
 const fresh = () => { const s = new Sim(F, P); s.started = true; s.act.setCarm(0, 0); __sim.sim = s; return s; };
 const p5 = () => { const s = fresh(); D.goPhase1(); D.goDesc(); D.setRotation(); D.goArch(); D.goCross(); D.alignAt(); s.act.setCarm(-30, -30); D.press(); return s; };
 const hold = (s, inp, max = 3000) => { s.input = inp; let g = 0; while (s.phase === 5 && g++ < max) s.update(dt); s.input = {}; };
-const finish = (s, second = true) => { if (second) D.secondView(); s.act.unlock(); if (s.pacing !== 'fast') s.act.setPacing('fast'); s.input = { deploy: 1 }; let g = 0; while (s.phase === 7 && g++ < 12000) s.update(dt); s.input = {}; for (let i = 0; i < 4 && !s.finished; i++) { if (s.phase === 8) D.phase8(); else if (s.phase === 9) D.phase9(); let w = 0; while (s.fx && w++ < 300) s.update(dt); } return s.finished; };
+const finish = (s, second = true) => { if (second) D.secondView(); D.prep(); s.act.unlock(); if (s.pacing !== 'fast') s.act.setPacing('fast'); s.input = { deploy: 1 }; let g = 0; while (s.phase === 7 && g++ < 12000) s.update(dt); s.input = {}; for (let i = 0; i < 4 && !s.finished; i++) { if (s.phase === 8) D.phase8(); else if (s.phase === 9) D.phase9(); let w = 0; while (s.fx && w++ < 300) s.update(dt); } return s.finished; };
 const row = (s, id) => s.score.rows.find(r => r.id === id);
 
 console.log('== clean baseline: wheel hold -> 80% -> phase 6 by itself ==');
-{ const s = p5(); hold(s, { deploy: 1 }); ok(s.phase === 6 && s.dev.locked && Math.abs(s.dev.f - 0.8) < 1e-9, 'hold to deploy reaches the lock and moves to phase 6 automatically'); ok(/moved on to phase 6 automatically/.test(s.note), 'coach line: "' + s.note.slice(0, 90) + '..."'); ok(s.flags.autoAdvance56 === 1 && !s.flags.deployNoView && !s.flags.deployNoMarker && !s.flags.deployNoHold && !s.flags.deployUnready, 'clean start records no miss');
-  ok(!s.fx && s.dev.s > s.lm.ann, 'consistent: no failure, device at the annulus'); ok(finish(s) && s.score.passed === 9, 'full run still 9/9 (' + s.score.passed + '/9)'); }
+{ const s = p5(); hold(s, { deploy: 1 }); ok(s.phase === 6 && s.dev.locked && Math.abs(s.dev.f - 0.8) < 1e-9, 'hold to deploy reaches the lock and moves to phase 6 automatically'); ok(/the lock is on at 80%/.test(s.note), 'coach line: "' + s.note.slice(0, 90) + '..."'); ok(s.flags.autoAdvance56 === 1 && !s.flags.deployNoView && !s.flags.deployNoMarker && !s.flags.deployNoHold && !s.flags.deployUnready, 'clean start records no miss');
+  ok(!s.fx && s.dev.s > s.lm.ann, 'consistent: no failure, device at the annulus'); ok(finish(s) && s.score.passed === 10, 'full run still 10/10 (' + s.score.passed + '/10)'); }
 console.log('== each missing prerequisite: allowed, recorded, mapped to an existing row ==');
 const cases = [
   ['parallax / not cusp overlap', s => s.act.setCarm(0, 0), 'deployNoView', 'align'],
@@ -25,10 +25,10 @@ const cases = [
 ];
 for (const [name, mut, flag, rowId] of cases) {
   const s = p5(); mut(s); s.act.wheel(0.02); ok(s.dev.f > 0.015, `${name}: first turn of the wheel is NOT refused (f=${s.dev.f.toFixed(3)})`);
-  ok(s.flags[flag] === true && s.flags.deployUnready === 1, `${name}: ${flag} recorded`); ok(/Unsheathing without/.test(s.note) && /scored as a miss/.test(s.note), `${name}: coach line: "${s.note.slice(0, 80)}..."`);
+  ok(s.flags[flag] === true && s.flags.deployUnready === 1, `${name}: ${flag} recorded`); ok(/You started to deploy without/.test(s.note) && /scored as a miss/.test(s.note), `${name}: coach line: "${s.note.slice(0, 80)}..."`);
   hold(s, { deploy: 1 }); ok(s.phase === 6 && s.dev.locked && Math.abs(s.dev.f - 0.8) < 1e-9, `${name}: reaches the 80% lock -> phase 6 automatically`); ok(!s.fx, `${name}: no failure, state consistent`);
   const fin = finish(s, !!s.chk.secondView || true); ok(fin, `${name}: the case can still be finished`); const r = row(s, rowId); ok(r && !r.pass, `${name}: '${rowId}' row is a scored miss: "${(r.result || '').slice(0, 90)}"`);
-  ok(s.score.passed < 9, `${name}: sheet not clean (${s.score.passed}/9)`);
+  ok(s.score.passed < 10, `${name}: sheet not clean (${s.score.passed}/10)`);
 }
 console.log('== the valve lands where the system is (physics, not blocked) ==');
 { const dz = { '+10': 10, '+30': 30, '-10': -10 }; const res = {};
