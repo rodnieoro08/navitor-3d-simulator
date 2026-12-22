@@ -1,0 +1,6 @@
+// Small helpers for the interface. `set` and `tog` touch the page only when a value has changed, because they run 15 times a second.
+export const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+export const el = (tag, cls = '', html = '') => { const e = document.createElement(tag); if (cls) e.className = cls; e.innerHTML = html; return e; };
+export const store = { get(k, d) { try { const v = localStorage.getItem('tavi-' + k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { localStorage.setItem('tavi-' + k, JSON.stringify(v)); } catch { /* private window */ } } };
+export const set = (node, prop, v) => { const c = node._c || (node._c = {}); if (c[prop] !== v) { c[prop] = v; if (prop === 'text') node.textContent = v; else if (prop === 'html') node.innerHTML = v; else if (prop === 'cls') node.className = v; else if (prop === 'dis') node.disabled = v; else if (prop === 'hid') node.hidden = v; else if (prop[0] === '$') node.style.setProperty(prop.slice(1), v); else node.setAttribute(prop, v); } };
+export const tog = (node, cls, on) => { const k = '.' + cls, c = node._c || (node._c = {}); if (c[k] !== !!on) { c[k] = !!on; node.classList.toggle(cls, !!on); } };

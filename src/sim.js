@@ -562,6 +562,9 @@ export class Sim {
     let ns = d.s + ds;
     if (ph === 8 && ds < 0 && this.cfg.assist && d.macro < 1) ns = Math.max(ns, Math.min(d.s, lm.archStart - 58));   // guided: stops in the descending aorta
     if (ph === 8 && ds < 0 && !this.chk.tabs && !this.flags.tabsUnchecked && ns < d.valveS + DEV.noseL - 8) { this.flags.tabsUnchecked = true; this.log('tabsUnchecked'); this.say('You are pulling back before checking that the three tabs are free. That is a scored miss.', 6); }
+    if (ph === 5 && this.cfg.assist && d.f <= 0.05) { // guided: one push stops with the marker on its starting place, from either side. The next push can move it on
+      const t = lm.ann + DEV.noseL + this.startZ(); if (this.atStart) return; if ((d.s - t) * (ns - t) < 0) { ns = t; this.atStart = true; }
+    }
     const mx = this.maxS();
     if (ns > mx) {
       if (d.s < mx || !this.barrierNote) { this.barrierNote = true; this.say(this.cfg.assist && ph === 2 ? 'Level with the annulus. Now set the rotation.' : this.cfg.assist && ph === 4 ? 'The marker is on the annulus.' : ph === 2 ? 'Set and confirm the rotation before the arch.' : ph === 3 ? 'Ease the wire tension: you are in the ascending aorta.' : ph === 1 ? 'You are in.' : 'The nosecone cannot go past the wire tip.', 4); }
@@ -671,7 +674,7 @@ export class Sim {
     let speed = 0;
     const root = this.phase >= 4 && this.phase <= 7 || (this.phase === 8 && d.s > lm.ann - 60);
     const base = root ? (I.fast ? 24 : 9) : (I.fast ? 75 : 28);
-    if (I.adv) speed = I.adv * base;
+    if (I.adv) speed = I.adv * base; else this.atStart = false;
     let rot = 0;
     if (I.rot) rot = I.rot * (I.rotFast ? 90 : 25);
     if (I.twirl && I.adv) rot = (this.phase === 8 ? -1 : 1) * 25;

@@ -33,6 +33,7 @@
     <nav id="stepper" aria-label="Steps"></nav>
     <div id="stepNow" aria-hidden="true"></div>
     <div class="seg" id="viewSeg" role="group" aria-label="Main image"><button data-v="flu" class="on">X-ray</button><button data-v="td">3D</button><button data-v="both" class="wide">Both</button></div>
+    <button id="btnHandle" type="button" hidden aria-label="Real handle: check or set up"><i></i><span>Handle</span></button>
     <button id="btnMenu" class="icon" aria-label="Menu" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   </header>
   <main id="main">
@@ -59,6 +60,7 @@
       <p class="lead">A 27 mm Navitor Vision valve on the FlexNav system, in a patient with severe aortic stenosis. You get one instruction at a time, and the simulator shows you how whenever you ask.</p>
       <label class="ack"><input type="checkbox" id="ack"><span>I understand this is an unofficial teaching simulator. It is not an Abbott product, not the Navitor IFU and not medical advice. I will follow the current Instructions for Use and my local protocol.</span></label>
       <div class="tbtns"><button id="startBtn" class="go big" disabled>Start guided case</button><button id="soloBtn" class="big" disabled>On my own</button></div>
+      <button id="handleBtn" type="button"><i></i><span>Use the real handle</span></button>
       <button id="exploreBtn" class="link">Just look at the valve</button>
       <p class="mini">Already done before you start: predilatation, stiff wire in the ventricle, pigtail in the non-coronary sinus, pacing lead in place. Takes about 5 minutes.</p>
     </div>
