@@ -148,6 +148,15 @@ The interface is new, and several teaching points were corrected. **If you used 
 9. **Depth on the left cusp side** passes from 2.5 mm. The non-coronary side still passes from 3 to 4.5 mm.
 10. The score is out of ten. *Release routine* is a new line.
 
+### Version 17.1: phones and tablets
+
+- **Bigger picture, nothing to scroll.** On a phone the picture takes all the room the controls leave, and the controls sit at the bottom, under the thumb. A phone on its side and a tablet held upright get the same treatment.
+- **The C-arm map** follows the finger exactly. On shorter phones a tap landed about 10° away, so the yellow dot would not go into the green circle.
+- **Messages** drop over the title bar, so they no longer cover the picture. A tap puts them away.
+- **The small picture** moves out of the way of the depth on the left cusp side and of the coronaries.
+- **The yellow line** in step 2 can always be found: until it comes into view, an arrow says which way it is and how far.
+- **On the way out** the C-arm turns to the arch view by itself, so you can see the nosecone close.
+
 The notes on versions 4 to 16 are in [docs/history.md](docs/history.md).
 
 ## For developers
@@ -158,10 +167,10 @@ The whole trainer is one file, `index.html`, built from `src/` and [three.js](ht
 npm install
 npm run build        # writes index.html
 npm test             # logic, physics, anatomy, guide and bone tests, about 6 seconds
-npm run test:ui      # plays the case at seven screen sizes by following the on-screen instructions (needs Chrome)
+npm run test:ui      # plays the case at eleven screen sizes by following the on-screen instructions, about 7 minutes (needs Chrome)
 ```
 
-`npm run test:ui -- some/folder` also saves a screenshot of every step. If Chrome is not at `/usr/bin/google-chrome`, set `CHROME_PATH`.
+`npm run test:ui -- some/folder` also saves a screenshot of every step. `ONLY="iPhone 15 in Safari" npm run test:ui` runs one size. If Chrome is not at `/usr/bin/google-chrome`, set `CHROME_PATH`.
 
 | File | What it holds |
 |---|---|

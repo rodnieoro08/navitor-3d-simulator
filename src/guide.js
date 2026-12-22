@@ -17,14 +17,13 @@ const viewTask = (key) => ({
   text: (S) => {
     const V = VIEWS[key], v = S.viewInfo(), moving = Math.abs(S.carm.tLao - S.carm.lao) + Math.abs(S.carm.tCra - S.carm.cra) > 0.6;
     if (moving) return 'The C-arm is moving…';
-    if (near(S, V, 16)) return `Nearly there: ${Math.round(v.err)}° of tilt left. Drag the dot onto the green line until the annulus is flat.`;
+    if (near(S, V, 16)) return 'Now fine-tune: drag the yellow dot into the green circle until the annulus is flat.';
     return `Tap ${V.name} to turn the C-arm.`;
   },
   why: key === 'overlap' ? 'In this view the right and left cusps overlap and the non-coronary cusp stands alone on the left. That is the cusp you measure depth from. The planned angle comes from CT. The last few degrees are always adjusted on the table.' : 'This view shows all three cusps side by side, so you can see the left cusp side that cusp overlap hides.',
 });
 const pct = (S) => Math.round(S.dev.f * 100);
 const ringTask = (id, label, err, tol, text, why) => ({ id, label, control: 'ring', done: (S) => Math.abs(err(S)) <= tol, text, why, err });
-const deg = (e) => `${Math.abs(Math.round(e))}°`;
 
 // text: what to do now (one sentence). why: one or two sentences behind a "Why?" button.
 export const TASKS = {
@@ -34,14 +33,14 @@ export const TASKS = {
   ],
   2: [
     { id: 'level', label: 'Level with the annulus', control: 'advance', done: (S) => S.dev.s >= S.lm.check - 7, progress: (S) => (S.dev.s - S.lm.bif - 55) / (S.lm.check - S.lm.bif - 55), text: () => 'Hold Advance until the markers reach the yellow line.', why: 'The marker pattern is checked in the descending aorta at the same height as the annulus.' },
-    ringTask('turn', '2 markers inner, 1 outer', (S) => S.rotErr2(), 11, (S) => `Turn the system until the three dots sit in the green zones. ${deg(S.rotErr2())} to go.`, 'Two markers on the inner curve and one on the outer brings the posts close to the native commissures after the arch. That keeps the coronaries easy to reach later.'),
+    ringTask('turn', '2 markers inner, 1 outer', (S) => S.rotErr2(), 11, () => 'Turn the system until the three red dots sit in the green zones.', 'Two markers on the inner curve and one on the outer brings the posts close to the native commissures after the arch. That keeps the coronaries easy to reach later.'),
     { id: 'confirm', label: 'Rotation confirmed', control: 'tap', action: 'confirmRotation', button: 'Confirm rotation', ring: true, done: (S) => S.chk.rot2, text: () => 'All three are in place. Confirm the rotation.', why: 'You will check it again at the valve, because the arch can turn the shaft a little.' },
   ],
   3: [{ id: 'arch', label: 'Round the arch', control: 'advance', done: () => false, progress: (S) => (S.dev.s - S.lm.check) / (S.lm.ascDone - S.lm.check), text: (S) => (S.dev.s > S.lm.ascTop ? 'Nearly there: keep holding, down the ascending aorta.' : 'Hold Advance and follow the wire round the arch.'), why: 'A little tension on the wire keeps the capsule in the middle, away from the outer wall of the arch.' }],
   4: [
     viewTask('overlap'),
     { id: 'cross', label: 'Marker on the annulus', control: 'advance', both: true, done: (S) => S.p4Ready(), progress: (S) => 1 - clamp(-S.sysZ() / 45, 0, 1), text: (S) => { const z = S.sysZ(); return S.chk.crossed && z > 1.5 ? `${z.toFixed(0)} mm too deep. Hold Pull back a little.` : `Hold Advance until the shaft marker is on the yellow line. ${Math.max(0, -z).toFixed(0)} mm to go.`; }, why: 'The IFU says to line up the inner-shaft marker with the annulus first, then the inflow edge of the valve with the bottom of the non-coronary cusp.' },
-    ringTask('posts', 'Posts lined up', (S) => S.alignErr(), 12, (S) => `Turn until one marker stands alone on the right and two overlap on the left. ${deg(S.alignErr())} to go.`, 'The arch has shifted the rotation. In a 2026 study of 36 patients, fine-tuning it after the arch gave better alignment than setting it only in the descending aorta.'),
+    ringTask('posts', 'Posts lined up', (S) => S.alignErr(), 12, () => 'Turn until one marker stands alone on the right and two overlap on the left.', 'The arch has shifted the rotation. In a 2026 study of 36 patients, fine-tuning it after the arch gave better alignment than setting it only in the descending aorta.'),
     { id: 'confirm', label: 'Alignment confirmed', control: 'tap', action: 'confirmAlign', button: 'Confirm alignment', ring: true, done: (S) => S.chk.alignConfirmed, text: () => 'The posts match the native commissures. Confirm it.', why: 'Posts that line up with the native commissures stay clear of the coronary openings.' },
   ],
   5: [
