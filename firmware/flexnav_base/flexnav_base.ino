@@ -2,9 +2,10 @@
 // Arduino IDE: "esp32" board package by Espressif (3 or 4), USB CDC On Boot = Enabled. No extra library.
 // It takes each line from the handle, adds how far the catheter has been pushed in, and passes it to the computer by USB.
 // With no handle connected it stays silent, so the simulator says "No signal" instead of showing a handle that is not there.
+// Pin numbers are GPIO numbers. On a Seeed XIAO ESP32S3 they are 5 = D4, 6 = D5, 8 = D9, 9 = D10.
 //
-//   Cable to the handle     4 wires: 3V3, GND, handle pin 6 to base pin 6, one spare
-//   Bus (SDA 8, SCL 9)      AS5600 0x36 behind the roller under the catheter
+//   Cable to the handle     4 wires: 5V, GND, handle pin 6 to base pin 6, one spare. The diode in the 5V wire is described in firmware/flexnav_handle. Never plug a USB cable into the handle board while this cable is connected
+//   Bus (SDA 8, SCL 9)      AS5600 0x36 behind the roller under the catheter. Its DIR pin to GND, or to 3V3 if the distance falls when the catheter is pushed in
 //   Pin 5                   status light, 330 Ohm to GND: steady = both work, slow blink = no handle, fast blink = no roller sensor
 #include <Wire.h>
 #include <esp_random.h>

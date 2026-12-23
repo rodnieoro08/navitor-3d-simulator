@@ -6,7 +6,7 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), LOCK = PH.CONSTANTS.lock
 export const DEFAULT_CAL = {
   wheel0: 0, wheelLock: 4 * COUNTS, wheelFull: 5 * COUNTS,  // counts at closed, at the lock click and fully open. Placeholders until the handle is calibrated
   slideOpen: 0, slideClosed: 600,                           // 0.1 mm
-  microMmPerTurn: 2, microSign: 1, rollSign: 1, advSign: 1, advGain: 1,
+  microMmPerTurn: 2, microSign: 1, rollSign: -1, advSign: 1, advGain: 1,  // the simulator counts a turn of the system anticlockwise seen from behind
 };
 const STALE = 0.3, MISMATCH = 0.06, REVERSE = 0.02, START = 0.004, CLICK = 0.008, STOP = 0.04, PASSED = 0.05, STILL = 0.003, REST = 0.5;
 export class HandleController {
