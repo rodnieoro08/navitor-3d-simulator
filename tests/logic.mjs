@@ -94,6 +94,7 @@ console.log('== phase 5/6 ==');
 { const s = toLockedPhase6(); ok(s.phase === 6 && s.dev.locked && Math.abs(s.dev.f - 0.8) < 0.001, 'lock engages at 80%, phase 6'); ok(s.dev.h >= 3 && s.dev.h <= 4.5 && s.dev.h - s.dev.tilt >= 3 - 0.05, `good depth NCC ${s.dev.h.toFixed(2)} / LCC ${(s.dev.h - s.dev.tilt).toFixed(2)}`);
   s.act.wheel(0.05); ok(Math.abs(s.dev.f - 0.8) < 1e-6, 'wheel cannot go past lock without unlock');
   s.act.setCarm(-30, -30); s.act.confirmSecondView(); ok(!s.chk.secondView, 'second view refused in cusp-overlap (needs 3-cusp)');
+  { let n = 0; s.on((ev, x) => { if (ev === 'click' && x === 'slip') n++; }); const f = s.dev.f; for (let i = 0; i < 100; i++) s.act.wheel(0.001); ok(s.dev.f === f && s.dev.locked && n >= 5, `at the lock the wheel turns on and clicks (${n}), and the valve stays`); }
   D.resheathTo(0.5); ok(s.dev.f < 0.8 && !s.dev.locked, 'recapture still works at the 80% stop'); up(s, 0.2); ok(s.phase === 5, 'back to phase 5 after recapture'); D.deployTo(0.8); ok(s.phase === 6, 'redeploy to 80%');
   ok(D.secondView() === true, 'second view (LAO32/CRA30) confirmed'); }
 { const s = toLockedPhase6(); s.act.unlock(); ok(s.flags.major80 && s.phase === 7, 'passing 80% without the second view = MAJOR flag'); s.act.setPacing('fast'); s.input = { deploy: 1 }; let g = 0; while (s.phase === 7 && g++ < 5000) s.update(dt); s.input = {}; ok(s.phase === 8, 'release -> phase 8');

@@ -41,7 +41,7 @@ A score sheet of ten checks at the end says what went well and what to change ne
 
 - **The valve and the delivery system** are drawn from published sizes: a 27 mm valve, 48 mm tall, 36 cells in four rows of nine, three Vision markers 3 mm above the inflow edge, on a 6.3 mm capsule. How far the frame stretches when it is crimped is calculated from those sizes.
 - **The procedure rules** follow the IFU: 3 mm target depth, at most two re-sheaths, a full re-sheath before the valve is moved, the wire at mid-ventricle before release, and the tabs checked in two views at right angles. Checking both sides at 80% and keeping the system neutral before release come from the published supplement listed below.
-- **The lock** engages at 80% of the wheel. Up to there the valve can be taken back into the capsule. After it, it cannot.
+- **The lock** engages at 80%. Up to there the valve can be taken back into the capsule. After it, it cannot. At the lock the wheel still turns, with a clicking sound, but the valve does not move until the lock button is pressed.
 - **The marker pattern** is worked out from the vessels of this patient. Posts that match the native commissures give two markers on the inner curve and one on the outer.
 - **The patient is invented**: a 24 mm annulus, severe stenosis and a calcified iliac bend. It is not taken from a real scan. Each new case is a little different: eight tested variations of the starting rotation and of how far the arch turns the valve.
 - **The X-ray picture** is calculated from the thickness and density of everything the beam passes through. It is not a dose or image-quality model.
@@ -87,7 +87,7 @@ A score sheet of ten checks at the end says what went well and what to change ne
 | releaseRampMm | 9.2 | mm | a cell opens over one crimped half-cell of capsule travel (its upper node must clear the mouth) | calculated |
 | frameFreeRadiusMm | 13.5 | mm | free inflow radius | public |
 | annulusRadiusMm | 12 | mm | native annulus radius of this case (24 mm annulus, inside the 23-25 mm range) | IFU |
-| wheelTurnsFull | 5 | turns | wheel turns for full retraction -> turns per mm = wheelTurnsFull / capsuleTravelMm | estimate |
+| wheelTurnsFull | 20 | turns | wheel turns for full retraction -> turns per mm = wheelTurnsFull / capsuleTravelMm | estimate |
 | lockFraction | 0.8 | - | partial deployment lock: the wheel clicks and the lock button must be pressed to continue; no recapture past it (gray zone) | public |
 | safeSpeedMmS | 4.4 | mm/s | capsule speed below the lock that stays under control | estimate |
 | safeSpeedPost80MmS | 3.9 | mm/s | the same after the lock, while the crown is being freed | estimate |
@@ -176,7 +176,7 @@ The notes on versions 4 to 16 are in [docs/history.md](docs/history.md).
 
 Use Chrome or Edge on a computer: other browsers may not be able to connect. *Use the real handle* on the start screen, then USB cable or Bluetooth. *Practice handle* needs no hardware and goes through the same link.
 
-The first time, set the end points: five short moves teach the simulator where this handle clicks and stops, so the number of wheel turns does not have to be known. Until then the screen assumes 5 turns, which is an estimate. The sensor board counts from power-up, so each time it is connected turn the wheel back until it stops and press *The wheel is all the way back*. Use only a demo or training handle that will never be used on a patient.
+The first time, set the end points: five short moves teach the simulator where this handle clicks and stops, so the number of wheel turns does not have to be known. Until then the link assumes 5 turns, which is only a stand-in: the real wheel probably takes about 20. The sensor board counts from power-up, so each time it is connected turn the wheel back until it stops and press *The wheel is all the way back*. Use only a demo or training handle that will never be used on a patient.
 
 | Set-up | Score sheet |
 |---|---|

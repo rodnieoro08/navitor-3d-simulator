@@ -24,7 +24,7 @@ export const COACH = {
   2: 'In the descending aorta, level with the annulus: turn the system slowly, the short way, until 2 Vision markers sit on the inner curve and 1 on the outer curve. Then confirm. The arch can undo some of this, so you will check it again at the valve.',
   3: 'Follow the wire round the arch. Keep a little tension on the wire so the capsule does not ride the outer curve, then ease it off in the ascending aorta.',
   4: 'Hold the wire and cross the valve. Centre the shaft, put the inner-shaft marker on the annulus, and check the posts in the cusp-overlap view.',
-  5: 'Cusp-overlap view, annulus seen as a flat line. Turn the deployment wheel slowly in the direction of the arrow and watch the non-coronary side: aim for 3 mm. The wheel stops by itself at the 80% lock.',
+  5: 'Cusp-overlap view, annulus seen as a flat line. Turn the deployment wheel slowly in the direction of the arrow and watch the non-coronary side: aim for 3 mm. At 80% the lock clicks on and the valve stops opening, even if you keep turning the wheel.',
   6: 'The wheel has clicked into the lock at 80%. You can still re-sheath. Go to the 3-cusp view, check the depth on the left cusp side and the posts, then confirm.',
   7: 'Lock released, so there is no way back. Finish the wheel slowly, in the direction of the arrow, until it clicks at the end.',
   8: 'Keep the wire still. Check that the three tabs are free, then pull the open system back through the valve and round the arch into the descending aorta. Only there close the nosecone with the macro slide.',
@@ -43,6 +43,7 @@ const FX_TEXT = {
   closure: ['The angiogram shows the artery is not sealed yet.', 'You need both closure devices and a clean angiogram first.'],
 };
 
+const SLIP_CLICK = 0.0168; // share of the full wheel travel from one rib of the drawn wheel to the next
 export class Sim {
   constructor(F, P) {
     this.F = F; this.P = P; this.path = P.path; this.lm = P.lm;
@@ -130,7 +131,7 @@ export class Sim {
     flexSet: (x) => { if (!this.fx) this.dev.flex = clamp(x, 0, 1); },
     wheel: (df) => this.wheel(df),
     wheelMm: (mm) => this.wheel(PH.fractionFromMm(mm)), // capsule retraction in mm (+ deploy)
-    wheelTurns: (t) => this.wheel(PH.fractionFromMm(PH.mmFromTurns(t))), // wheel turns (clockwise +)
+    wheelTurns: (t) => this.wheel(PH.fractionFromMm(PH.mmFromTurns(t))), // wheel turns with the arrow (+): counterclockwise seen from behind the handle
     // tap-to-step: the capsule glides to (target + mm) at the safe wheel speed through wheel(), so the lock, phase gates and speed rules all apply
     stepMm: (mm) => { const I = this.input; const base = I.sliderTarget != null ? I.sliderTarget : this.dev.f; this.flags.tapSteps = (this.flags.tapSteps || 0) + 1; I.sliderTarget = clamp(base + PH.fractionFromMm(mm), 0, 1); this.stepExact = true; },
     unlock: () => this.unlock(),
@@ -207,7 +208,10 @@ export class Sim {
         v.resheathing = false; v.deepAtResheath = false;
       }
       this.redo = false;
-      if (d.locked) { this.say(this.chk.secondView ? 'The lock is still on. Press the lock button to unlock, then carry on with the wheel.' : 'The lock is on at 80%. You can still go back, so check both sides first.', 5); return false; }
+      if (d.locked) { // the real wheel does not stop here: it turns on and clicks, and the valve stays where it is until the lock button is pressed
+        const n = Math.floor((d.slip || 0) / SLIP_CLICK); d.slip = (d.slip || 0) + df; if (Math.floor(d.slip / SLIP_CLICK) !== n) this.emit('click', 'slip');
+        this.say(this.chk.secondView ? 'The lock is on: the wheel clicks, but the valve does not move. Press the lock button to unlock, then carry on with the wheel.' : 'The lock is on at 80%: the wheel clicks, but the valve does not move. You can still go back, so check both sides first.', 5); return false;
+      }
       if (d.f <= 0.02) { // starting
         // v15: unsheathing is ALWAYS allowed in phase 5. Prerequisites that are not met are recorded as scored misses (not blocked); the valve then lands where the system really is.
         if (!v.started) { v.started = true; this.startDeploy(); }

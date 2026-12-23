@@ -112,7 +112,7 @@ console.log('== stable control lands 3-4.5 mm (sim) ==');
   const a = one(0.5, 0.3, 0, 'fast'), b = one(0.5, 0.3, 0, 'fast'); ok(a.flags.finalDepthNcc === b.flags.finalDepthNcc && a.flags.finalDepthLcc === b.flags.finalDepthLcc, 'deterministic: identical runs give identical depths');
   const sq = (()=>{ const s = new Sim(F, Pa); s.started = true; s.act.setCarm(0,0); __sim.sim = s; D.goPhase1(); D.goDesc(); D.setRotation(); D.goArch(); D.goCross(); D.alignAt(); s.act.setCarm(-30,-30); D.press(); D.deployTo(0.5); return s; })();
   ok(Math.abs(sq.dev.retractMm - C.capsuleTravelMm * 0.5) < 0.3 && Math.abs(sq.dev.turns - C.wheelTurnsFull * 0.5) < 0.05, `wheel state in mm / turns: ${f2(sq.dev.retractMm)} mm = ${f2(sq.dev.turns)} turns at 50%`);
-  sq.act.wheelMm(2); D.up(1); ok(sq.dev.retractMm > 27.9, 'act.wheelMm moves the capsule by mm'); const r0 = sq.dev.retractMm; sq.act.wheelTurns(-0.5); D.up(1); ok(Math.abs(r0 - sq.dev.retractMm - C.capsuleTravelMm / 10) < 0.3, 'act.wheelTurns(-0.5) retracts the wheel back half a turn'); }
+  sq.act.wheelMm(2); D.up(1); ok(sq.dev.retractMm > 27.9, 'act.wheelMm moves the capsule by mm'); const r0 = sq.dev.retractMm; sq.act.wheelTurns(-C.wheelTurnsFull / 10); D.up(1); ok(Math.abs(r0 - sq.dev.retractMm - C.capsuleTravelMm / 10) < 0.3, 'act.wheelTurns(-) turns the wheel back by that many turns'); }
 
 console.log('== v16: published geometry, IFU rules ==');
 { const PUB = P.PUBLISHED, G = P.GEOMETRY;

@@ -23,7 +23,7 @@ export class HandleUI {
 
   // ---------------------------------------------------------------- the clock. Called in place of the adapter, once per simulation step
   tick(dt, playing) {
-    const h = this.h; if (this.h.test) this.drivePad(dt); const demo = this.ui.demo.on;
+    const h = this.h; const demo = this.ui.demo.on; if (this.h.test) this.drivePad(dt, playing && !demo);
     if (playing && !demo) { if (this.wasDemo) h.ctl.clear(); h.step(dt); } else h.idle(dt);                       // "Show me" moves the screen, not the handle: the two are matched again afterwards
     if (playing && demo) { const L = h.live; if (!this.wasDemo) this.demoAt = L; else if (L && this.demoAt && this.moved(this.demoAt, L).length) this.ui.demo.stop(); } this.wasDemo = playing && demo;
     const L = h.live, st = h.status.state; if (st === 'live' && L) { this.quiet = 0; this.using = true; for (const p of PARTS) this.fit[p[0]] = L[p[0]] !== null; } else if (this.using) this.quiet += dt;
@@ -92,12 +92,13 @@ export class HandleUI {
 
   // ---------------------------------------------------------------- the practice handle: a pretend handle worked with the mouse. It goes through the same link as the real one
   practicePad() {
-    const e = el('div', 'hpad', `<div class="lab"><span>Practice handle</span><span>in place of the real one</span></div><div class="g"><button type="button" data-m="back">⟲ Wheel back</button><button type="button" data-m="turn">Wheel on ⟳</button><button type="button" data-m="lock">Lock button</button><button type="button" data-m="micro">MICRO wheel</button><button type="button" data-m="sfwd">Slide forward</button><button type="button" data-m="sback">Slide back</button><button type="button" data-m="rl">⟲ Twist</button><button type="button" data-m="rr">Twist ⟳</button><button type="button" data-m="push">Push in</button><button type="button" data-m="pull">Pull out</button></div>`);
+    const e = el('div', 'hpad', `<div class="lab"><span>Practice handle</span><span>in place of the real one</span></div><div class="g"><button type="button" data-m="back">⟳ Wheel back</button><button type="button" data-m="turn">Wheel on ⟲</button><button type="button" data-m="lock">Lock button</button><button type="button" data-m="micro">MICRO wheel</button><button type="button" data-m="sfwd">Slide forward</button><button type="button" data-m="sback">Slide back</button><button type="button" data-m="rl">⟲ Twist</button><button type="button" data-m="rr">Twist ⟳</button><button type="button" data-m="push">Push in</button><button type="button" data-m="pull">Pull out</button></div>`);
     for (const b of $$('button', e)) this.ui.hold(b, () => { this.held = b.dataset.m; if (this.held === 'lock' && this.h.test) this.h.test.press(true); }, () => { this.held = null; if (this.h.test) this.h.test.press(false); }); return e;
   }
-  drivePad(dt) {
+  drivePad(dt, playing) {
     const v = this.h.test, S = this.ui.sim, m = this.held; if (!m) return; const root = (S.phase >= 4 && S.phase <= 7) || (S.phase === 8 && S.dev.s > S.lm.ann - 60), mm = (root ? 9 : 28) * dt;
-    if (m === 'turn') v.turn(0.24 * dt); if (m === 'back') v.turn(-0.5 * dt); if (m === 'micro') v.micro += 0.6 * dt; if (m === 'sfwd') v.slideMm = Math.max(0, v.slideMm - 40 * dt); if (m === 'sback') v.slideMm = Math.min(60, v.slideMm + 40 * dt); if (m === 'rl') v.roll -= 22 * dt; if (m === 'rr') v.roll += 22 * dt;
+    if (m === 'turn') { v.turn(0.24 * dt); if (playing && S.dev.locked && !v.unlocked) S.act.wheel(0.048 * dt); }   // at the lock the wheel turns on and clicks
+    if (m === 'back') v.turn(-0.5 * dt); if (m === 'micro') v.micro += 0.6 * dt; if (m === 'sfwd') v.slideMm = Math.max(0, v.slideMm - 40 * dt); if (m === 'sback') v.slideMm = Math.min(60, v.slideMm + 40 * dt); if (m === 'rl') v.roll -= 22 * dt; if (m === 'rr') v.roll += 22 * dt;
     if (m === 'push') { v.adv += mm; if (S.phase === 1) v.roll += 12 * dt; } if (m === 'pull') { v.adv -= mm; if (S.phase === 8) v.roll -= 12 * dt; }   // one mouse cannot push and twist at once, so the practice handle adds the slow twist
   }
 }
