@@ -1,5 +1,5 @@
 // The home screen: starting a whole case or one step, coming home and going on, the handle turning the valve, the results, and the layout from phone to desktop.
-import path from 'path'; import { open } from './pw.mjs';
+import path from 'path'; import { open } from './pw.mjs'; import { SENSOR } from '../src/handle/protocol.js';
 const URL0 = 'file://' + path.resolve('index.html') + '?test', browser = await open(); let pass = 0, fail = 0; const errors = [];
 const ok = (c, t) => { c ? pass++ : fail++; console.log((c ? '  ok   ' : '  FAIL ') + t); };
 const CASE = (passed, more = {}) => ({ at: new Date(2026, 11, 20, 9).toISOString(), trainee: 'Ana', mode: 'guided', from: 1, input: 'screen', passed, total: 11, majors: 0, seconds: 300, ncc: 3, lcc: 3, peak: 1, shown: [], skipped: [], missed: ['Wire control'], ...more });
@@ -26,6 +26,9 @@ console.log('== the handle on the home screen ==');
 { const p = await page(1280, 800, false, { ack: true }); await p.click('#handleBtn'); await p.evaluate(async () => { const T = window.__sim; await T.handle.connect('test'); T.ui.refresh(); T.ui.closeSheet(); }); await tick(p); ok(await p.$eval('#hubReal', e => e.classList.contains('live')) && await p.$$eval('#hubParts .ok', L => L.length) === 6, 'a connected handle shows as connected, with the parts it works');
   const turn = (v) => p.evaluate((v) => { const t = window.__sim.handle.test; t.turns = t.full * v; }, v);
   await turn(0.4); await tick(p, 0.5); await tick(p, 0.5); ok(/40% open/.test(await text(p, '#hubFollow')), `turning the wheel opens the valve on the home screen (${await text(p, '#hubFollow')})`); await p.context().close(); }
+
+{ const p = await page(1280, 800, false, { ack: true }); await p.click('#handleBtn'); await p.evaluate(async (bit) => { const T = window.__sim; await T.handle.connect('test'); T.handle.test.sensors = bit; T.ui.closeSheet(); }, SENSOR.shaft); await tick(p); await tick(p);
+  ok(await text(p, '#hubState') === 'Ready: Push and pull. Everything else is on the screen.' && await p.$$eval('#hubParts .ok', L => L.length) === 1, `with only the base unit, the card names what works (${await text(p, '#hubState')})`); await p.context().close(); }
 
 console.log('== results ==');
 { const p = await page(1280, 800, false, { ack: true, trainee: 'Ana', cases: [CASE(8, { from: 5, total: 9 }), CASE(10), CASE(6), CASE(11, { trainee: '<img src=x onerror=alert(1)>' })] });
