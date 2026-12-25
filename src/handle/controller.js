@@ -21,6 +21,7 @@ export class HandleController {
   fraction(counts) { const [a, b] = this.spans(), t = this.along(counts) - this.offset; return t <= a ? t / a * LOCK : LOCK + (t - a) / b * (1 - LOCK); }
   reads(p) { if (this.raw.fixed) return; const [a, b] = this.spans(); this.offset = this.along(this.raw.wheel) - (p <= LOCK ? p / LOCK * a : a + (p - LOCK) / (1 - LOCK) * b); this.seen = p; if (this.p !== null) this.p = p; }   // from now on the wheel, where it stands, counts as this fraction. A camera reads the marker itself, so there is nothing to put right
   where() { const p = this.fraction(this.raw.wheel); return p > 0.985 ? 1 : p < 0.01 ? 0 : p; }
+  pushed(adv) { return adv / 100 * this.cal.advSign * this.cal.advGain; }   // mm of the catheter, in is plus
   slideFrac(v) { const c = this.cal; return clamp((v - c.slideOpen) / ((c.slideClosed - c.slideOpen) || 1), 0, 1); }
   feed(s) {
     const was = this.raw; this.raw = s; this.age = 0;
@@ -32,7 +33,7 @@ export class HandleController {
     if (!was || was.boot !== s.boot) return;
     if (s.sensors & SENSOR.lock && s.buttons & 1 && !(was.buttons & 1)) { this.press = { p: this.has('wheel') ? this.seen : null }; this.onMove(); }
     const T = s.sensors & was.sensors; let roll = 0;
-    if (T & SENSOR.shaft) this.acc.adv += (s.adv - was.adv) / 100 * this.cal.advSign * this.cal.advGain;
+    if (T & SENSOR.shaft) this.acc.adv += this.pushed(s.adv - was.adv);
     if (T & SENSOR.roll) roll = s.roll - was.roll; else if (T & SENSOR.shaft) roll = s.twist - was.twist;   // the base unit's roller feels only push and pull, so gravity is the better witness for turning
     this.acc.roll += roll / 100 * this.cal.rollSign;
     if (T & SENSOR.micro) this.acc.micro += (s.micro - was.micro) / COUNTS * this.cal.microSign;
