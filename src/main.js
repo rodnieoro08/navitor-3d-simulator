@@ -10,27 +10,31 @@ import { createHandle } from './handle/index.js';
 import { HandleUI } from './handle-ui.js';
 import { Recorder } from './session.js';
 import { Bench } from './bench.js';
+import { Hub } from './hub.js';
 
 const $ = (s) => document.querySelector(s), root = $('#app'), errors = []; addEventListener('error', e => errors.push(String(e.message)));
 const F = buildFrame(), P = buildPaths(F), world = buildScene(F, P); world.F = F; world.P = P;
-const sim = new Sim(F, P), device = new Device(world.scene, world.reg, F, P); let views; try { views = new Views(sim, world, device, { stage: $('#stage'), gl: $('#gl'), ov: $('#ov'), grab: $('#grab') }); } catch (e) { $('.tcard').innerHTML = '<h1>This browser cannot show the 3D images</h1><p class="lead">The trainer needs WebGL 2. Try the latest Safari, Chrome, Edge or Firefox, and check that hardware acceleration is switched on.</p>'; throw e; }
+const sim = new Sim(F, P), device = new Device(world.scene, world.reg, F, P); let views; try { views = new Views(sim, world, device, { stage: $('#stage'), gl: $('#gl'), ov: $('#ov'), grab: $('#grab') }); } catch (e) { $('#title').classList.add('dead'); $('.tcard').innerHTML = '<h1>This browser cannot show the 3D images</h1><p class="lead">The trainer needs WebGL 2. Try the latest Safari, Chrome, Edge or Firefox, and check that hardware acceleration is switched on.</p>'; throw e; }
 const bench = new Bench(views);
 views.showInset = store.get('inset', true); if (!views.floatOK) { views.main = 'td'; }
 $('#gl').addEventListener('webglcontextlost', (e) => { e.preventDefault(); ui.toast('The graphics were reset. If the image stays black, reload the page.', true); });
 
 let paused = false, last = performance.now(), acc = 0, clock = 0, uiT = 0, slow = 0, quick = 0; const maxQ = views.quality; const manual = /[?&]test\b/.test(location.search);
-const PATIENTS = [sim.cfg.seed, 1, 2, 3, 4, 5, 6, 7]; let patient = 0;
+const PATIENTS = [sim.cfg.seed, 1, 2, 3, 4, 5, 6, 7];
 const recorder = new Recorder(sim);
 const app = {
-  recorder,
+  recorder, patients: PATIENTS, patient: 0, from: 1,   // from: the step at which the case was started
   pause(p) { paused = p; }, highlight(id) { (root.dataset.screen === 'case' ? device : bench.dev).setHighlight(id); },
   // the first case is always the same patient; each new case after that moves on to the next of eight tested ones (the menu's Restart keeps the patient)
-  restart(next = false) { if (next) patient = (patient + 1) % PATIENTS.length; sim.cfg.seed = PATIENTS[patient]; ui.demo.on = false; sim.reset(true); if (next) sim.say('A new patient. The rotation and the arch are a little different.', 5); sim.started = true; views.zoom = 1; views.follow(); views.updateTarget(true); ui.applySettings(); ui.setTab('shaft'); screen('case'); },
-  start(mode) { ui.setMode(mode); app.restart(); },
+  restart(next = false) { if (next) app.patient = (app.patient + 1) % PATIENTS.length; app.from = 1; sim.cfg.seed = PATIENTS[app.patient]; ui.demo.on = false; sim.reset(true); if (next) sim.say('A new patient. The rotation and the arch are a little different.', 5); sim.started = true; views.zoom = 1; views.follow(); views.updateTarget(true); ui.applySettings(); ui.setTab('shaft'); screen('case'); },
+  // from a later step the steps before it are done by the simulator, and only the rest is scored
+  start(mode, from = 1) { ui.setMode(mode); app.restart(); app.open(from); }, open(from) { if (from > 1 && sim.act.startAt(from)) { app.from = from; ui.key = ''; ui.refresh(); } },
+  again() { const from = app.from; app.restart(true); app.open(from); },   // the same steps in the next patient
+  home() { ui.demo.stop(); screen('title'); }, resume() { screen('case'); },   // the case waits while the home screen is open
   openBench() { bench.title = false; bench.spin = true; bench.zoom = 1; bench.setOpen(1.35); benchPanel(); screen('bench'); },
 };
-const ui = new UI(sim, views, app), handle = createHandle(sim, { store, onMove: () => ui.demo.stop() }); ui.hw = new HandleUI(ui, handle);
-function screen(s) { const was = root.dataset.screen; root.dataset.screen = s; bench.title = s === 'title'; views.off = s !== 'case'; if (s !== 'bench' && was === 'bench') { $('#guide').hidden = false; $('#foot2').hidden = false; $('#benchFoot').hidden = true; ui.key = ''; } views.size(); $('#partCard').hidden = true; app.highlight(null); device.setHighlight(null); ui.refresh(); if (s === 'case') $('#gNow').focus?.(); }
+const ui = new UI(sim, views, app), handle = createHandle(sim, { store, onMove: () => ui.demo.stop() }); ui.hw = new HandleUI(ui, handle); ui.hub = new Hub(ui, app, bench);
+function screen(s) { const was = root.dataset.screen; root.dataset.screen = s; bench.title = s === 'title'; views.off = s !== 'case'; if (s !== 'bench' && was === 'bench') { $('#guide').hidden = false; $('#foot2').hidden = false; $('#benchFoot').hidden = true; ui.key = ''; } views.size(); $('#partCard').hidden = true; app.highlight(null); device.setHighlight(null); if (s === 'title') { bench.spin = true; bench.zoom = 1; bench.pitch = 0.16; ui.hub.show(); } ui.refresh(); if (s === 'case') $('#gNow').focus?.(); }
 
 // ---------------------------------------------------------------- the valve on its own
 let benchBack = 'title';
@@ -56,7 +60,7 @@ function frame(now) {
   if (real < 0.5) { slow = real > 0.030 ? slow + 1 : Math.max(0, slow - 1); quick = real < 0.0135 ? quick + 1 : 0; if (slow > 28 && views.quality > 0.8) { views.quality = Math.max(0.75, views.quality * 0.82); slow = 0; quick = 0; } else if (quick > 420 && views.quality < maxQ) { views.quality = Math.min(maxQ, views.quality * 1.12); quick = 0; } }
   requestAnimationFrame(frame);
 }
-const ack = $('#ack'), sync = () => { $('#startBtn').disabled = $('#soloBtn').disabled = !ack.checked; }; ack.checked = store.get('ack', false); sync(); ack.addEventListener('change', () => { store.set('ack', ack.checked); sync(); });
+const ack = $('#ack'), sync = () => { for (const b of document.querySelectorAll('#startBtn,#soloBtn,#hubSteps button')) b.disabled = !ack.checked; }; ack.checked = store.get('ack', false); sync(); ack.addEventListener('change', () => { store.set('ack', ack.checked); sync(); });
 $('#startBtn').onclick = () => { if (ack.checked) app.start('guided'); }; $('#soloBtn').onclick = () => { if (ack.checked) app.start('solo'); }; $('#exploreBtn').onclick = () => app.openBench();
 bench.setOpen(1.35); bench.show = 1.35; screen('title'); if (!manual) requestAnimationFrame(frame);
 

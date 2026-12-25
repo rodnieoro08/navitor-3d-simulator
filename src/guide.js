@@ -11,6 +11,8 @@ export const VIEWS = {
   three: { name: '3-cusp view', lao: CASE.threeCuspPlan.lao, cra: CASE.threeCuspPlan.cra, t: CASE.threeCuspTrue },
 };
 const near = (S, v, tol) => Math.abs(S.carm.tLao - v.lao) <= tol && Math.abs(S.carm.tCra - v.cra) <= tol;
+// the second look at the tabs: whichever named view stands further from the first one
+const acrossFrom = (S) => { const a = S.chk.tabViews[0], off = (v) => Math.abs(beamDir(VIEWS[v].lao, VIEWS[v].cra).dot(a)); return off('three') < off('overlap') ? 'three' : 'overlap'; };
 const viewTask = (key) => ({
   id: 'view-' + key, label: key === 'overlap' ? 'Cusp-overlap view' : '3-cusp view', control: 'view', view: key,
   done: (S) => { const v = S.viewInfo(); return key === 'overlap' ? v.cuspOverlap : v.threeCusp; },
@@ -63,7 +65,7 @@ export const TASKS = {
   8: [
     { id: 'hold', label: 'Wire fixed', control: 'tap', action: 'holdWire', button: 'Fix the wire', when: (S) => !S.wire.hold, done: (S) => S.wire.hold, text: () => 'Fix the wire before anything else moves.', why: 'The wire is your way back in if something goes wrong.' },
     { id: 'tabs', label: 'Three tabs free, two views', control: 'tap', action: 'checkTabs', button: 'Check the tabs', when: (S) => !S.flags.tabsUnchecked, done: (S) => S.chk.tabs, view: null,
-      text: (S) => (!S.chk.tabViews.length ? 'Look at the three tabs at the top of the valve. Are they clear of the retainer?' : S.tabAngle() < 55 ? 'Now look from about 90° away: tap Cusp overlap.' : 'Same check in this view.'), viewHint: (S) => (S.chk.tabViews.length && S.tabAngle() < 55 ? 'overlap' : null), why: 'If one tab is still caught, pulling back can drag the valve. The IFU asks for two views at right angles.' },
+      text: (S) => (!S.chk.tabViews.length ? 'Look at the three tabs at the top of the valve. Are they clear of the retainer?' : S.tabAngle() < 55 ? `Now look from about 90° away: tap ${VIEWS[acrossFrom(S)].name}.` : 'Same check in this view.'), viewHint: (S) => (S.chk.tabViews.length && S.tabAngle() < 55 ? acrossFrom(S) : null), why: 'If one tab is still caught, pulling back can drag the valve. The IFU asks for two views at right angles.' },
     { id: 'back', label: 'Back to the descending aorta', control: 'withdraw', done: (S) => S.descOk(), progress: (S) => 1 - clamp((S.dev.s - S.lm.archStart + 25) / (S.lm.ann + 26 - S.lm.archStart + 25), 0, 1), text: (S) => (S.dev.s > S.lm.ann - 12 ? 'Hold Pull back. Bring the open tip gently through the valve.' : 'Keep holding: back round the arch to the descending aorta.'), why: 'The nosecone stays open until the capsule is in a straight part of the aorta, well away from the new valve.' },
     { id: 'macro', label: 'Nosecone closed', control: 'macro', done: (S) => S.dev.macro >= 1, progress: (S) => S.dev.macro, text: () => 'Hold the macro slide to close the nosecone.', why: 'A closed tip slides out through the iliac without catching.' },
     { id: 'out', label: 'System out, wire stays in', control: 'withdraw', done: () => false, progress: (S) => 1 - clamp((S.dev.s - S.lm.cfa) / (S.lm.archStart - S.lm.cfa), 0, 1), text: () => 'Hold Pull back until the system is out. The wire stays in.', why: 'Keep the wire in until you have seen the aortogram.' },

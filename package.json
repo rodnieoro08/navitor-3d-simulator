@@ -1,12 +1,13 @@
 {
   "name": "navitor-3d-simulator",
-  "version": "18.0.0",
+  "version": "19.0.0",
   "description": "Unofficial 3D cath-lab teaching simulator for new TAVI implanters (Navitor Vision / FlexNav case). Not an Abbott product.",
   "scripts": {
     "build": "node build.mjs",
     "test": "node tests/logic.mjs && node tests/physics.mjs && node tests/back.mjs && node tests/deploy-free.mjs && node tests/centreline.mjs && node tests/anatomy.mjs && node tests/guide.mjs && node tests/bones.mjs && node tests/session.mjs && node tests/handle.mjs && node tests/firmware.mjs",
-    "test:ui": "node tests/ui.mjs",
-    "test:handle": "node tests/handle-ui.mjs"
+    "test:ui": "node tests/hub.mjs && node tests/ui.mjs",
+    "test:handle": "node tests/handle-ui.mjs",
+    "test:camera": "node tests/window.mjs && node tests/camera-ui.mjs"
   },
   "dependencies": {
     "esbuild": "^0.28.2",

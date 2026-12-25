@@ -29,6 +29,7 @@
 <noscript><p style="padding:24px;color:#f0f4fa">This trainer needs JavaScript. Please switch it on and reload the page.</p></noscript>
 <div id="app" data-screen="title" data-mode="guided">
   <header id="bar">
+    <button id="btnHome" class="icon" aria-label="Home. The case waits for you"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg></button>
     <button id="btnBack" class="icon" aria-label="Previous step" disabled><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
     <nav id="stepper" aria-label="Steps"></nav>
     <div id="stepNow" aria-hidden="true"></div>
@@ -54,16 +55,27 @@
   </main>
   <footer id="foot">Unofficial training model. Not an Abbott product<span class="lg">, not the Navitor IFU</span>, not medical advice. <span id="buildMark" title="Build marker">build /*BUILD*/</span></footer>
   <div id="title">
+    <header class="hbar">
+      <div class="hname"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="19" fill="none" stroke="#33435f" stroke-width="8"/><path d="M25.8 14A19 19 0 0 1 38.200 14M50.600 35.600A19 19 0 0 1 44.500 46.300M19.500 46.300A19 19 0 0 1 13.400 35.600" fill="none" stroke="#5fe3b4" stroke-width="8" stroke-linecap="round"/></svg><b>TAVI trainer</b><span>Unofficial training model</span></div>
+      <label class="hwho"><span>Trainee</span><input type="text" id="hubWho" maxlength="60" autocomplete="off" placeholder="Name or initials"></label>
+      <button id="hubFull" class="icon" type="button" aria-label="Full screen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+      <button id="hubMenu" class="icon" type="button" aria-label="Settings and help" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    </header>
+    <div id="hubView"><p id="hubFollow" class="chip" hidden></p></div>
     <div class="tcard">
-      <p class="tag">Unofficial training model</p>
       <h1>Practise a TAVI, one step at a time</h1>
       <p class="lead">A 27 mm Navitor Vision valve on the FlexNav system, in a patient with severe aortic stenosis. You get one instruction at a time, and the simulator shows you how whenever you ask.</p>
-      <label class="ack"><input type="checkbox" id="ack"><span>I understand this is an unofficial teaching simulator. It is not an Abbott product, not the Navitor IFU and not medical advice. I will follow the current Instructions for Use and my local protocol.</span></label>
+      <label class="ack" id="ackBox"><input type="checkbox" id="ack"><span>I understand this is an unofficial teaching simulator. It is not an Abbott product, not the Navitor IFU and not medical advice. I will follow the current Instructions for Use and my local protocol.</span></label>
+      <button id="contBtn" class="go big" type="button" hidden></button>
       <div class="tbtns"><button id="startBtn" class="go big" disabled>Start guided case</button><button id="soloBtn" class="big" disabled>On my own</button></div>
-      <button id="handleBtn" type="button"><i></i><span>Use the real handle</span></button>
-      <button id="exploreBtn" class="link">Just look at the valve</button>
-      <p class="mini">Already done before you start: predilatation, stiff wire in the ventricle, pigtail in the non-coronary sinus, pacing lead in place. Takes about 5 minutes.</p>
+      <div class="hpick"><label><span>Patient</span><select id="hubPatient"></select></label><button id="exploreBtn" class="link">Look at the valve</button></div>
     </div>
+    <aside class="hside">
+      <section id="hubReal"><h2><i></i>Real handle</h2><div id="hubHandle"></div><p id="hubState" role="status"></p><div id="hubParts"></div><button id="handleBtn" type="button"><i></i><span>Use the real handle</span></button></section>
+      <section id="hubResults"><h2 id="resTitle">Results</h2><p id="resNone"></p><div class="hnum"><div><b id="resLast"></b>last case</div><div><b id="resBest"></b>best whole case</div><div><b id="resCount"></b>finished</div></div><div id="resBars" role="img"></div><p id="resWork"></p><button id="hubCases" type="button">All results</button></section>
+    </aside>
+    <nav id="hubSteps" aria-label="Start at one step"></nav>
+    <p class="hfoot">Not an Abbott product, not the Navitor IFU, not medical advice. Already done before step 1: predilatation, stiff wire in the ventricle, pigtail in the non-coronary sinus, pacing lead. <button id="hubNotice" class="link" type="button">Read the notice</button></p>
   </div>
   <div id="updBanner" hidden role="status"><span>A newer version is available.</span> <button id="updReload" class="go">Reload</button></div>
 </div>

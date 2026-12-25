@@ -94,6 +94,15 @@ export class Sim {
   alignErr() { return wrap60(this.dev.roll + this.dev.drift); }
   rotErr2() { return wrap60(this.dev.roll); }
   // ---------- helpers ----------
+  // A fresh case that opens at step n. The steps before it are done well by the simulator and stay off the score sheet, so this is neither a skip nor a miss.
+  startAt(n) {
+    if (this.phase !== 1 || !(n > 1 && n <= 9)) return false;
+    const F = this.flags, c = this.chk; while (this.phase < n) this.skipPhase();
+    F.skipped = {}; F.startAt = n; F.alignSkipped = false; this.lastSkip = null; this.ev = []; this.time = 0;
+    if (n >= 5) { c.alignConfirmed = true; F.alignAtConfirm = this.alignErr(); }
+    if (n >= 7) { c.secondView = true; F.wireMidAtUnlock = F.neutralAtUnlock = true; F.unlockAt = 0; const v = this.carmFor('threecusp'); this.act.setCarm(v.lao, v.cra, true); }
+    this.setCoach(); this.say(`You start at step ${n}. The steps before it are done for you.`, 6); return true;
+  }
   setCoach() {
     let c = COACH[this.phase]; const F = this.flags, k = this.chk;
     if (this.phase === 6) c = k.secondView ? 'Both sides and the posts are fine. Now pull the wire back to the middle of the ventricle, keep the system neutral, and press the lock button (U) to unlock.' : COACH[6] + ' Unlocking without this check is a major miss.';
@@ -145,7 +154,7 @@ export class Sim {
     confirmRotation: () => this.confirmRotation(),
     confirmAlign: () => this.confirmAlign(),
     skipAlign: () => this.proceedToLanding(),
-    skipPhase: () => this.skipPhase(),
+    skipPhase: () => this.skipPhase(), startAt: (n) => this.startAt(n),
     backPhase: () => this.backPhase(),
     finishNow: () => this.finishNow(),
     confirmSecondView: () => this.confirmSecondView(),
