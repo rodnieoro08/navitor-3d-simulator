@@ -18,6 +18,10 @@ for (const seed of [undefined, 1, 2, 3, 4, 5, 6, 7]) {
   ok(s.finished && s.score.passed === s.score.total, `patient ${seed ?? 'default'}: ${s.score.passed}/${s.score.total}, NCC ${s.flags.finalDepthNcc?.toFixed(1)} LCC ${s.flags.finalDepthLcc?.toFixed(1)} mm, ${s.time.toFixed(0)} s ${JSON.stringify(times)} ${bad.join(' | ')}`);
   ok(!s.ev.some(e => e.type === 'fail'), `patient ${seed ?? 'default'}: no fluoroscopy problem on the way`);
 }
+console.log('== starting at a later step ==');
+for (let n = 2; n <= 9; n++) { const out = []; let rows = ''; for (const seed of [undefined, 1, 2, 3, 4, 5, 6, 7]) { const s = fresh(seed); if (!s.act.startAt(n) || s.phase !== n) out.push(`patient ${seed}: at step ${s.phase}`); follow(s); if (!s.finished || s.score.passed !== s.score.total || s.score.skipped.length) out.push(`patient ${seed ?? 'default'}: ${s.score && s.score.rows.filter(r => !r.pass).map(r => `${r.title}: ${r.result}`)}`); rows = s.score && s.score.rows.map(r => r.id).join(); }
+  ok(!out.length, `from step ${n}, following the guide gives a clean case in all eight patients (${rows}) ${out.join(' | ')}`); }
+{ const s = fresh(); s.act.startAt(5); ok(!s.act.startAt(7) && s.phase === 5, 'only a fresh case can open at a later step'); s.act.skipPhase(); while (s.phase < 9) s.act.skipPhase(); s.act.finishNow(); ok(s.score.passed < s.score.total && s.score.skipped.map(q => q.phase).join() === '5,6,7,8,9', 'steps skipped after that still count as misses'); }
 console.log('== a valve that lands badly can be rescued by following the guide ==');
 for (const [name, z] of [['too deep', 2.6], ['too high', -1.8]]) {
   const s = fresh(); const d = new Demo(s); while (s.phase < 5) { if (!d.on) d.start(); d.tick(1 / 30); s.update(1 / 30); } d.stop(); s.dev.s += z; s.input = { deploy: 1 }; let g = 0; while (s.phase === 5 && g++ < 4000) s.update(1 / 30); s.input = {};

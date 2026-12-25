@@ -1,10 +1,13 @@
 // Clip-on sensor board for a FlexNav handle. Board: any ESP32-S3 with native USB. Teaching use only.
 // Arduino IDE: "esp32" board package by Espressif (3 or 4), USB CDC On Boot = Enabled, library "STM32duino VL53L4CD".
 // It sends one text line 100 times a second by USB and 50 times a second by Bluetooth. The computer does the calibration.
+// Any sensor may be left out: the simulator then keeps that control on the screen.
+// Pins 4 to 9 are GPIO numbers. On a Seeed XIAO ESP32S3 they are 4 = D3, 5 = D4, 6 = D5, 7 = D8, 8 = D9, 9 = D10.
 //
-//   Bus A (SDA 8, SCL 9)    wheel AS5600 0x36, slide VL53L4CD 0x29, tilt LSM6DSOX 0x6A
-//   Bus B (SDA 17, SCL 18)  MICRO wheel AS5600 0x36 (same fixed address, so it needs its own bus)
+//   Bus A (SDA 8, SCL 9)    wheel AS5600 0x36 (its DIR pin to GND), slide VL53L4CD 0x29, tilt LSM6DSOX 0x6A or 0x6B (its x arrow toward the catheter)
+//   Bus B (SDA 5, SCL 7)    MICRO wheel AS5600 0x36 (same fixed address, so it needs its own bus). DIR to GND, or to 3V3 if the count falls when the wheel is turned with its arrow
 //   Pin 6                   the same line for the base unit (firmware/flexnav_base), 230400 baud
+//   5V pin                  power from the base unit, through a Schottky diode such as 1N5817 with its stripe toward this board. Never together with a USB cable in this board
 //   Pin 4                   thin force sensor on the lock button: 3V3 - sensor - pin 4 - 10 kOhm - GND
 #include <Wire.h>
 #include <esp_random.h>
@@ -12,14 +15,15 @@
 #include "ble_uart.h"
 #include "handle_core.h"
 
-const int SDA_A = 8, SCL_A = 9, SDA_B = 17, SCL_B = 18, LOCK_PIN = 4, BASE_TX = 6;
-const uint8_t AS5600 = 0x36, LSM6 = 0x6A;
+const int SDA_A = 8, SCL_A = 9, SDA_B = 5, SCL_B = 7, LOCK_PIN = 4, BASE_TX = 6;
+const uint8_t AS5600 = 0x36;
 
 VL53L4CD tof(&Wire, -1);
 Unwrap wheelTurns, microTurns;
 Roll roll;
 Reading now;
 bool hasImu = false, hasTof = false, lockDown = false;
+uint8_t imu = 0;  // its address
 int lockRest = 0;
 
 bool readRegs(TwoWire &w, uint8_t addr, uint8_t reg, uint8_t *out, int n) {
@@ -65,7 +69,7 @@ void readSlide() {
 
 void readTilt() {
   uint8_t b[6];
-  bool ok = hasImu && readRegs(Wire, LSM6, 0x28, b, 6);
+  bool ok = hasImu && readRegs(Wire, imu, 0x28, b, 6);
   if (ok) {
     float ay = (int16_t)(b[2] | b[3] << 8) * 0.000061f, az = (int16_t)(b[4] | b[5] << 8) * 0.000061f;  // +-2 g range
     ok = roll.add(ay, az);
@@ -75,6 +79,7 @@ void readTilt() {
 }
 
 void readLock() {  // two levels, so a resting thumb does not flicker
+  if (!(now.sensors & S_LOCK)) return;
   int v = analogRead(LOCK_PIN) - lockRest;
   if (v > 700) lockDown = true;
   if (v < 350) lockDown = false;
@@ -88,18 +93,27 @@ void setup() {
   Wire.begin(SDA_A, SCL_A, 400000);
   Wire1.begin(SDA_B, SCL_B, 400000);
   uint8_t id = 0;
-  hasImu = readRegs(Wire, LSM6, 0x0F, &id, 1) && id == 0x6C;
-  if (hasImu) writeReg(Wire, LSM6, 0x10, 0x40);  // accelerometer on, 104 Hz, +-2 g
+  for (uint8_t a : {0x6A, 0x6B}) {  // boards differ in which of the two they use
+    if (!hasImu && readRegs(Wire, a, 0x0F, &id, 1) && id == 0x6C) { imu = a; hasImu = true; }
+  }
+  if (hasImu) writeReg(Wire, imu, 0x10, 0x40);  // accelerometer on, 104 Hz, +-2 g
   tof.begin();
   hasTof = tof.InitSensor() == 0;
   if (hasTof) {
     tof.VL53L4CD_SetRangeTiming(20, 0);
     tof.VL53L4CD_StartRanging();
   }
+  // With no force sensor fitted the pin floats, and its noise would look like presses. A floating pin follows the chip's own weak resistors both ways; the 10 kOhm resistor stops that.
+  pinMode(LOCK_PIN, INPUT_PULLUP);
+  delay(2);
+  bool up = digitalRead(LOCK_PIN);
+  pinMode(LOCK_PIN, INPUT_PULLDOWN);
+  delay(2);
+  bool floating = up && !digitalRead(LOCK_PIN);
   long sum = 0;
   for (int i = 0; i < 64; i++) { sum += analogRead(LOCK_PIN); delay(2); }  // do not touch the lock button at power-up
   lockRest = sum / 64;
-  setBit(S_LOCK, lockRest < 2500);  // higher: the sensor is squeezed or shorted
+  setBit(S_LOCK, !floating && lockRest < 2500);  // higher: the sensor is squeezed or shorted
 
   bleBegin();
   now.boot = esp_random();

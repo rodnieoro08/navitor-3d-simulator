@@ -1,6 +1,7 @@
 // One text line per reading, the same over USB serial and Bluetooth:
 //   H1,seq,ms,wheel,micro,slide,buttons,roll,adv,twist,sensors,boot*CC
 // wheel, micro: encoder counts since power-up (4096 per roller turn)   slide: 0.1 mm   roll, twist: 0.01 deg   adv: 0.01 mm
+// which way is plus: micro with the arrow, roll and twist clockwise seen from behind the handle, adv pushed in. The wheel and the slide may count either way, because they are calibrated
 // buttons: bit 0 lock button   sensors: which sensors are working (SENSOR)
 // boot: a number drawn at power-up. A new one means that every count began again at 0   CC: CRC-8 (poly 0x07) of everything before the *, two hex digits
 export const SENSOR = { wheel: 1, micro: 2, slide: 4, roll: 8, shaft: 16, lock: 32 };

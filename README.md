@@ -6,6 +6,8 @@
 
 **[Open the trainer](https://rodnieoro08.github.io/navitor-3d-simulator/)**. It runs in the browser on a computer, tablet or phone. There is nothing to install.
 
+![The home screen: the case, the valve, the handle, the results and the nine steps](docs/v19-home.jpg)
+
 ![The check at 80%, X-ray view with the 3D view beside it](docs/v17-check-at-80.jpg)
 
 ## What you do
@@ -24,11 +26,12 @@ You take one patient from the groin to closure in nine short steps. It takes abo
 | 8. Take the system out | Three tabs free in two views, back to the descending aorta, then close the nosecone |
 | 9. Check and close | Aortogram, wire and pigtail out, iliac angiogram, two closure devices, bleeding stopped |
 
-There are three ways to use it:
+Everything starts from the home screen, and *Home* leads back to it at any time. The case waits there until you continue.
 
 - **Guided case**: one instruction at a time, and only the control you need for it. *Show me* does the step for you and *Why?* gives the reason.
 - **On my own**: every control, no hints.
-- **Just look at the valve**: turn it, open and close the capsule, and tap a part to see what it is for.
+- **One step**: start at any of the nine. The simulator does the ones before it, and only the rest is scored.
+- **Look at the valve**: turn it, open and close the capsule, and tap a part to see what it is for.
 
 A score sheet of ten checks at the end says what went well and what to change next time.
 
@@ -41,7 +44,7 @@ A score sheet of ten checks at the end says what went well and what to change ne
 
 - **The valve and the delivery system** are drawn from published sizes: a 27 mm valve, 48 mm tall, 36 cells in four rows of nine, three Vision markers 3 mm above the inflow edge, on a 6.3 mm capsule. How far the frame stretches when it is crimped is calculated from those sizes.
 - **The procedure rules** follow the IFU: 3 mm target depth, at most two re-sheaths, a full re-sheath before the valve is moved, the wire at mid-ventricle before release, and the tabs checked in two views at right angles. Checking both sides at 80% and keeping the system neutral before release come from the published supplement listed below.
-- **The lock** engages at 80% of the wheel. Up to there the valve can be taken back into the capsule. After it, it cannot.
+- **The lock** engages at 80%. Up to there the valve can be taken back into the capsule. After it, it cannot. At the lock the wheel still turns, with a clicking sound, but the valve does not move until the lock button is pressed.
 - **The marker pattern** is worked out from the vessels of this patient. Posts that match the native commissures give two markers on the inner curve and one on the outer.
 - **The patient is invented**: a 24 mm annulus, severe stenosis and a calcified iliac bend. It is not taken from a real scan. Each new case is a little different: eight tested variations of the starting rotation and of how far the arch turns the valve.
 - **The X-ray picture** is calculated from the thickness and density of everything the beam passes through. It is not a dose or image-quality model.
@@ -87,7 +90,7 @@ A score sheet of ten checks at the end says what went well and what to change ne
 | releaseRampMm | 9.2 | mm | a cell opens over one crimped half-cell of capsule travel (its upper node must clear the mouth) | calculated |
 | frameFreeRadiusMm | 13.5 | mm | free inflow radius | public |
 | annulusRadiusMm | 12 | mm | native annulus radius of this case (24 mm annulus, inside the 23-25 mm range) | IFU |
-| wheelTurnsFull | 5 | turns | wheel turns for full retraction -> turns per mm = wheelTurnsFull / capsuleTravelMm | estimate |
+| wheelTurnsFull | 20 | turns | wheel turns for full retraction -> turns per mm = wheelTurnsFull / capsuleTravelMm | estimate |
 | lockFraction | 0.8 | - | partial deployment lock: the wheel clicks and the lock button must be pressed to continue; no recapture past it (gray zone) | public |
 | safeSpeedMmS | 4.4 | mm/s | capsule speed below the lock that stays under control | estimate |
 | safeSpeedPost80MmS | 3.9 | mm/s | the same after the lock, while the crown is being freed | estimate |
@@ -157,9 +160,17 @@ The interface is new, and several teaching points were corrected. **If you used 
 - **The yellow line** in step 2 can always be found: until it comes into view, an arrow says which way it is and how far.
 - **On the way out** the C-arm turns to the arch view by itself, so you can see the nosecone close.
 
+### Version 19: the home screen
+
+- **One place for everything.** Start a whole case or any one step, pick one of the eight patients, see whether the handle is connected, and see your own results.
+- **Turn the real wheel and the valve on the home screen opens with it**, before any case is started.
+- **Starting at a later step is scored fairly.** The steps before it are left off the score sheet and are not counted as misses.
+- **The handle by camera.** A webcam reads the marker in the handle's window. See below.
+- **The tab check after a skipped step** now names the view that is at a right angle to the first one. It could ask for the view you were already in.
+
 ### Version 18: the real handle
 
-- **Use the real handle.** The case can be worked with a FlexNav handle in a sensor cradle. The start screen has a set-up: connect, move each part once, set the end points.
+- **Use the real handle.** The case can be worked with a FlexNav handle in a sensor cradle. The home screen has a set-up: connect, move each part once, set the end points.
 - **One instruction still, in the words of the handle.** Buttons for anything the handle does are gone from the screen. Controls without a sensor stay on it.
 - **Out of step.** A real wheel keeps turning when the simulator refuses it. The screen then says how far to turn it back, and shows both positions.
 - **No signal.** The case pauses, and carries on when the signal is back or with the on-screen controls.
@@ -174,9 +185,11 @@ The notes on versions 4 to 16 are in [docs/history.md](docs/history.md).
 
 > The sensor boards have not been run on real hardware yet. Everything here was tested with a practice handle that sends the same data.
 
-Use Chrome or Edge on a computer: other browsers may not be able to connect. *Use the real handle* on the start screen, then USB cable or Bluetooth. *Practice handle* needs no hardware and goes through the same link.
+Use Chrome or Edge on a computer: other browsers may not be able to connect. *Use the real handle* on the home screen, then USB cable or Bluetooth. *Practice handle* needs no hardware and goes through the same link.
 
-The first time, set the end points: five short moves teach the simulator where this handle clicks and stops, so the number of wheel turns does not have to be known. Until then the screen assumes 5 turns, which is an estimate. The sensor board counts from power-up, so each time it is connected turn the wheel back until it stops and press *The wheel is all the way back*. Use only a demo or training handle that will never be used on a patient.
+The first time, set the end points: five short moves teach the simulator where this handle clicks and stops, so the number of wheel turns does not have to be known. Until then the link assumes 5 turns, which is only a stand-in: the real wheel probably takes about 20. The sensor board counts from power-up, so each time it is connected turn the wheel back until it stops and press *The wheel is all the way back*. Use only a demo or training handle that will never be used on a patient.
+
+**By camera.** *Camera* in the same set-up needs nothing on the handle. A webcam, or an iPhone used as one, looks at the deployment window, and the page reads where the marker stands. Click the two ends of the window once, with the wheel all the way back. It may look at the window at a slant, like the small camera planned for a clip on the handle. The camera reads the deployment wheel only, so the other controls stay on the screen, unless the sensor boards are connected beside it (*Add the base unit*): then the camera reads the wheel and the boards the rest. When the marker moves on past the 80% lock, the lock button must have been pressed, and the trainer unlocks too. The picture stays in the browser: nothing is recorded or sent. Tested with a drawn handle in front of a pretend camera, not yet with a real one.
 
 | Set-up | Score sheet |
 |---|---|
@@ -191,7 +204,8 @@ npm install
 npm run build        # writes index.html
 npm test             # logic, physics, anatomy, guide and bone tests, about 6 seconds
 npm run test:handle  # connects the practice handle and plays the case with it (needs Chrome)
-npm run test:ui      # plays the case at eleven screen sizes by following the on-screen instructions, about 7 minutes (needs Chrome)
+npm run test:camera  # reads a drawn handle, then deploys the valve with it in front of a pretend camera, about 2 minutes (needs Chrome)
+npm run test:ui      # plays the case at eleven screen sizes by following the on-screen instructions, about 7 minutes (needs Chrome). Tests the home screen first
 ```
 
 `npm run test:ui -- some/folder` also saves a screenshot of every step. `ONLY="iPhone 15 in Safari" npm run test:ui` runs one size. If Chrome is not at `/usr/bin/google-chrome`, set `CHROME_PATH`.
@@ -206,7 +220,7 @@ npm run test:ui      # plays the case at eleven screen sizes by following the on
 | `src/device.js`, `src/tube.js`, `src/centreline.js` | The valve and the delivery system |
 | `src/view.js`, `src/overlays.js` | The X-ray and 3D views, labels and measurements |
 | `src/handle/`, `firmware/` | The link to the real handle, and the program on its sensor boards |
-| `src/handle-ui.js` | Handle set-up, prompts, signal loss and the practice handle |
+| `src/handle-ui.js`, `src/camera-ui.js` | Handle set-up, prompts, signal loss, the practice handle, and the camera's picture |
 | `src/session.js`, `src/debrief.js` | Recording the landing, its graphs, and the list of past cases |
 | `src/ui.js`, `src/dom.js`, `src/bench.js`, `src/main.js`, `src/style.css`, `src/template.html` | The interface, the valve on its own, start-up |
 

@@ -5,10 +5,10 @@ import * as PH from '../physics.js';
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), LOCK = PH.CONSTANTS.lockFraction;
 export const DEFAULT_CAL = {
   wheel0: 0, wheelLock: 4 * COUNTS, wheelFull: 5 * COUNTS,  // counts at closed, at the lock click and fully open. Placeholders until the handle is calibrated
-  slideOpen: 0, slideClosed: 600,                           // 0.1 mm
-  microMmPerTurn: 2, microSign: 1, rollSign: 1, advSign: 1, advGain: 1,
+  slideOpen: 0, slideClosed: 800,                           // 0.1 mm
+  microMmPerTurn: 2, microSign: 1, rollSign: -1, advSign: 1, advGain: 1,  // the simulator counts a turn of the system anticlockwise seen from behind
 };
-const STALE = 0.3, MISMATCH = 0.06, REVERSE = 0.02, START = 0.004, CLICK = 0.008, STOP = 0.04, PASSED = 0.05, STILL = 0.003, REST = 0.5;
+const STALE = 0.3, MISMATCH = 0.06, REVERSE = 0.02, START = 0.004, CLICK = 0.008, STOP = 0.04, STILL = 0.003, REST = 0.5, SURE = 0.01;
 export class HandleController {
   constructor(sim, cal = {}) { this.sim = sim; this.cal = { ...DEFAULT_CAL, ...cal }; this.onMove = () => { }; this.inferredUnlocks = 0; this.forget(); }
   forget() { this.raw = null; this.age = 1e9; this.boot = this.seen = null; this.lost = false; this.offset = 0; this.clear(); }   // another handle, or none: nothing is known about where its wheel stands
@@ -19,20 +19,21 @@ export class HandleController {
   spans() { const c = this.cal; return [Math.abs(c.wheelLock - c.wheel0) || 1, Math.abs(c.wheelFull - c.wheelLock) || 1]; }
   along(counts) { const c = this.cal; return (counts - c.wheel0) * Math.sign(c.wheelFull - c.wheel0 || 1); }
   fraction(counts) { const [a, b] = this.spans(), t = this.along(counts) - this.offset; return t <= a ? t / a * LOCK : LOCK + (t - a) / b * (1 - LOCK); }
-  reads(p) { const [a, b] = this.spans(); this.offset = this.along(this.raw.wheel) - (p <= LOCK ? p / LOCK * a : a + (p - LOCK) / (1 - LOCK) * b); this.seen = p; if (this.p !== null) this.p = p; }   // from now on the wheel, where it stands, counts as this fraction
+  reads(p) { if (this.raw.fixed) return; const [a, b] = this.spans(); this.offset = this.along(this.raw.wheel) - (p <= LOCK ? p / LOCK * a : a + (p - LOCK) / (1 - LOCK) * b); this.seen = p; if (this.p !== null) this.p = p; }   // from now on the wheel, where it stands, counts as this fraction. A camera reads the marker itself, so there is nothing to put right
   where() { const p = this.fraction(this.raw.wheel); return p > 0.985 ? 1 : p < 0.01 ? 0 : p; }
+  pushed(adv) { return adv / 100 * this.cal.advSign * this.cal.advGain; }   // mm of the catheter, in is plus
   slideFrac(v) { const c = this.cal; return clamp((v - c.slideOpen) / ((c.slideClosed - c.slideOpen) || 1), 0, 1); }
   feed(s) {
     const was = this.raw; this.raw = s; this.age = 0;
     if (s.boot !== this.boot) { this.boot = s.boot; this.lost = true; this.clear(); }
     if (this.lost && this.has('wheel')) { // the board was switched on again, so its counts began again at 0. In a case the wheel is taken to stand where it was, otherwise all the way back
-      this.lost = false; if (s.boot === this.cal.boot) this.offset = 0; else this.reads(this.sim.started && !this.sim.finished ? clamp(this.seen ?? 0, 0, 1) : 0);
+      this.lost = false; if (s.fixed || s.boot === this.cal.boot) this.offset = 0; else this.reads(this.sim.started && !this.sim.finished ? clamp(this.seen ?? 0, 0, 1) : 0);
     }
     if (this.has('wheel')) { this.seen = this.fraction(s.wheel); if (this.seen < 0) this.reads(0); }   // the real wheel cannot go back past closed, so it was not as far on as it seemed
     if (!was || was.boot !== s.boot) return;
     if (s.sensors & SENSOR.lock && s.buttons & 1 && !(was.buttons & 1)) { this.press = { p: this.has('wheel') ? this.seen : null }; this.onMove(); }
     const T = s.sensors & was.sensors; let roll = 0;
-    if (T & SENSOR.shaft) this.acc.adv += (s.adv - was.adv) / 100 * this.cal.advSign * this.cal.advGain;
+    if (T & SENSOR.shaft) this.acc.adv += this.pushed(s.adv - was.adv);
     if (T & SENSOR.roll) roll = s.roll - was.roll; else if (T & SENSOR.shaft) roll = s.twist - was.twist;   // the base unit's roller feels only push and pull, so gravity is the better witness for turning
     this.acc.roll += roll / 100 * this.cal.rollSign;
     if (T & SENSOR.micro) this.acc.micro += (s.micro - was.micro) / COUNTS * this.cal.microSign;
@@ -56,7 +57,7 @@ export class HandleController {
   // The roller slips a little on the wheel, but the real wheel has stops. A wheel that rests just short of one is there and can go no further, so the reading is put
   // right. Once each way for every visit to a stop: otherwise a slow turn away from it, with pauses, would never show
   stops(dt) {
-    const d = this.sim.dev, p = this.seen, R = this.rest; R.p = R.p === null ? p : R.p + (p - R.p) * Math.min(1, dt * 6); if (Math.abs(R.p - R.at) > STILL) { R.at = R.p; R.t = 0; }
+    if (this.raw.fixed) return; const d = this.sim.dev, p = this.seen, R = this.rest; R.p = R.p === null ? p : R.p + (p - R.p) * Math.min(1, dt * 6); if (Math.abs(R.p - R.at) > STILL) { R.at = R.p; R.t = 0; }
     const stop = Math.abs(p - LOCK) < STOP ? LOCK : p < STOP ? 0 : null; if (stop === null) { R.side = 0; return; }
     const side = p < stop + CLICK ? 1 : -1; R.t += dt; if (R.t < REST || side === R.side) return;
     if (stop ? d.locked || d.lockArmed && this.wheelOn && this.dir > 0 : this.wheelOn && this.dir < 0) { this.reads(stop + p - R.p); R.p = R.at = stop; R.side = side; }   // by the smoothed reading, not by one shaky sample
@@ -66,7 +67,9 @@ export class HandleController {
     if (Math.abs(dp) > 0.002) this.onMove();
     if (!this.wheelOn) { if (this.refusedFor > 0) this.refusedFor -= dt; if (!(this.refusedFor > 0) && Math.abs(p - d.f) <= (d.f > 0.02 ? 0.01 : START) || (prev - d.f) * (p - d.f) < 0) { this.wheelOn = true; this.refusedFor = null; this.dir = 1; } else return; }
     if (this.pendingUnlock > 0) { this.pendingUnlock -= dt; if (d.locked) { this.pendingUnlock = 0; S.act.unlock(); return; } }
-    if (d.locked && p > LOCK + PASSED) { this.inferredUnlocks++; S.act.unlock(); } // a real wheel cannot pass the click unless the button was pressed, so the button sensor missed it
+    if (d.locked && p > LOCK) { // only the lock button releases the valve. Until it is pressed the wheel turns on and clicks, and the marker in the window stays: so a marker that moves on shows that it was
+      if (this.raw.fixed) { if (p > LOCK + SURE) { this.inferredUnlocks++; S.act.unlock(); } } else if (p > LOCK + CLICK) { S.act.wheel(p - LOCK); this.reads(LOCK); this.p = LOCK; return; }
+    }
     let to = p; if (d.lockArmed && !d.locked && d.f < LOCK && p > LOCK - CLICK && p < LOCK + STOP) to = LOCK + 0.001;
     const e = to - d.f; if (Math.abs(e) > MISMATCH) { this.wheelOn = false; return; }
     if (d.f >= 1 && p > 0.95) return; if (d.locked && e > 0) return;

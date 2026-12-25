@@ -30,6 +30,8 @@ export function computeScore(sim, provisional = false) {
   row('iliac', 'Through the iliacs', !(fl.iliacEvents > 0), fl.iliacEvents ? `${fl.iliacEvents} problem${fl.iliacEvents > 1 ? 's' : ''} in the iliac` : 'No force, no scrape, no kink', 'You pushed, scraped or kinked in the iliac. Keep the capsule central, add a slow twist and let the system find its way.');
   const clOk = fl.iliacAngioEnd && fl.preclose >= 2 && !(fl.closureFail > 0) && fl.hemostasis;
   row('closure', 'Closing the artery', clOk, clOk ? 'Angiogram, two closure devices, no bleeding' : 'Not completed in order', fl.closureFail > 0 ? 'The order is: angiogram, two closure devices, then check the bleeding has stopped.' : 'Finish the closing steps in order.');
+  // ---- a case that opened at a later step: only what the learner did from there on is on the sheet
+  const from = fl.startAt || 1, LAST = { iliac: 1, rot: 2, align: 5, depthNcc: 5, depthLcc: 5, stop80: 6, wire: 8, release: 8, nose: 8, closure: 9 }; for (let i = rows.length - 1; i >= 0; i--) if (LAST[rows[i].id] < from) rows.splice(i, 1);
   // ---- steps that were skipped or shown: not assessed
   const SKIP = {
     1: { name: 'Get in', rows: ['iliac'], what: 'the way through the iliacs' }, 2: { name: 'Set the rotation', rows: ['rot'], what: 'the rotation' }, 3: { name: 'Round the arch', rows: ['nose'], what: 'the path round the arch' },
@@ -52,6 +54,7 @@ export function computeScore(sim, provisional = false) {
   if (fl.releasedFast) bits.push('The wheel was turned too fast after 80%.');
   if (fl.recapAttempts) bits.push(`Re-sheathed ${fl.recapAttempts} time${fl.recapAttempts > 1 ? 's' : ''}${fl.resheathOverLimit ? ', more than the two the IFU allows' : ' (the IFU allows two)'}.`);
   if (fl.gapOpen) bits.push('The gap at the nosecone was not closed after the re-sheath.');
+  if (from > 1) bits.unshift(`Started at step ${from}, so the steps before it are not scored.`);
   if (skipped.length) bits.unshift(`Skipped by learner: step${skipped.length > 1 ? 's' : ''} ${skipped.map(q => q.phase).join(', ')}.`);
   if (shown.length) bits.unshift(`Shown to you: step${shown.length > 1 ? 's' : ''} ${shown.map(q => q.phase).join(', ')}.`);
   const overall = (majors ? 'MAJOR miss. ' : '') + `${passed} of ${rows.length} passed. ` + (passed === rows.length ? 'A clean case. ' : '') + bits.join(' ');

@@ -84,7 +84,7 @@ const SPEC = [
   ['frameFreeRadiusMm', PUB.inflowDiaMm / 2, 'mm', 'free inflow radius', SRC.PUBLIC],
   ['annulusRadiusMm', 12, 'mm', 'native annulus radius of this case (24 mm annulus, inside the 23-25 mm range)', SRC.IFU],
   // --- estimates: wheel / handle ---
-  ['wheelTurnsFull', 5, 'turns', 'wheel turns for full retraction -> turns per mm = wheelTurnsFull / capsuleTravelMm', SRC.EST],
+  ['wheelTurnsFull', 20, 'turns', 'wheel turns for full retraction -> turns per mm = wheelTurnsFull / capsuleTravelMm', SRC.EST],
   ['lockFraction', 0.8, '-', 'partial deployment lock: the wheel clicks and the lock button must be pressed to continue; no recapture past it (gray zone)', SRC.PUBLIC],
   ['safeSpeedMmS', 4.4, 'mm/s', 'capsule speed below the lock that stays under control', SRC.EST],
   ['safeSpeedPost80MmS', 3.9, 'mm/s', 'the same after the lock, while the crown is being freed', SRC.EST],
